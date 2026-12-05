@@ -14,6 +14,12 @@ $url = static function (array $over = []) use ($view) {
         'status' => $_GET['status'] ?? '',
         'method' => $_GET['method'] ?? '',
         'q'      => $_GET['q'] ?? '',
+        // Keep the revenue-report filters alive when switching views / filters.
+        'rrange' => $_GET['rrange'] ?? '',
+        'rfrom'  => $_GET['rfrom'] ?? '',
+        'rto'    => $_GET['rto'] ?? '',
+        'rsvc'   => $_GET['rsvc'] ?? '',
+        'rth'    => $_GET['rth'] ?? '',
     ], $over);
     return 'payments.php?' . http_build_query(array_filter($p));
 };
@@ -63,7 +69,7 @@ $unpaid = $pdo->query("
 // Automatic receipt check: as soon as this page opens, read any screenshots
 // that don't have a result yet, so the verdict below is ready. Reading only —
 // it never approves a payment; a person still clicks the buttons.
-if (ocr_enabled()) {
+if (ocr_enabled() && ($_GET['partial'] ?? '') === '') {
     $todo = $pdo->query("SELECT booking_id, payment_proof FROM bookings
                          WHERE payment_status = 'pending' AND payment_proof IS NOT NULL AND payment_proof <> ''
                            AND (ocr_status IS NULL OR ocr_status = '')")->fetchAll();
@@ -113,6 +119,383 @@ $recSql .= ' ORDER BY COALESCE(b.paid_at, b.payment_submitted_at, b.created_at) 
 $recStmt = $pdo->prepare($recSql);
 $recStmt->execute($params);
 $records = $recStmt->fetchAll();
+
+/* ============================================================
+ *  REVENUE REPORT — paid payment records aggregated by treatment
+ *  and by assigned therapist, for an arbitrary date range.
+ * ============================================================ */
+
+/** Aggregate paid payments into per-treatment and per-therapist rows. */
+function payments_revenue_report(PDO $pdo, string $from, string $to, int $serviceId, int $therapistId): array {
+    // A payment counts as revenue once it is 'paid'. It is dated by when the
+    // payment was recorded, falling back to the appointment date when a paid
+    // record has no payment timestamp (e.g. back-filled historical rows).
+    $where  = "b.payment_status = 'paid' AND DATE(COALESCE(b.paid_at, b.booking_date)) BETWEEN ? AND ?";
+    $params = [$from, $to];
+    if ($serviceId > 0)   { $where .= ' AND b.service_id = ?';   $params[] = $serviceId; }
+    if ($therapistId > 0) { $where .= ' AND b.therapist_id = ?'; $params[] = $therapistId; }
+
+    $stmt = $pdo->prepare("
+        SELECT s.name AS label, COUNT(*) AS txn,
+               COALESCE(SUM(COALESCE(b.amount, s.price)), 0) AS revenue
+        FROM bookings b JOIN services s ON s.service_id = b.service_id
+        WHERE $where GROUP BY s.service_id, s.name
+        ORDER BY revenue DESC, s.name ASC");
+    $stmt->execute($params);
+    $services = $stmt->fetchAll();
+
+    // LEFT JOIN so a paid booking with no assigned therapist is still counted —
+    // it falls into an 'Unassigned' bucket instead of silently dropping out of
+    // the therapist breakdown (which would leave the percentages short of 100%
+    // relative to the overall total).
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(t.full_name, 'Unassigned') AS label, COUNT(*) AS txn,
+               COALESCE(SUM(COALESCE(b.amount, s.price)), 0) AS revenue
+        FROM bookings b
+        JOIN services s        ON s.service_id = b.service_id
+        LEFT JOIN therapists t ON t.therapist_id = b.therapist_id
+        WHERE $where GROUP BY b.therapist_id, t.full_name
+        ORDER BY revenue DESC, label ASC");
+    $stmt->execute($params);
+    $therapists = $stmt->fetchAll();
+
+    $totalRevenue = 0.0;
+    $totalTxn     = 0;
+    foreach ($services as $r) { $totalRevenue += (float)$r['revenue']; $totalTxn += (int)$r['txn']; }
+
+    // Both breakdowns cover the same set of payments, so they share one total.
+    $decorate = static function (array $rows) use ($totalRevenue): array {
+        foreach ($rows as &$r) {
+            $r['revenue'] = (float)$r['revenue'];
+            $r['txn']     = (int)$r['txn'];
+            $r['avg']     = $r['txn'] > 0 ? $r['revenue'] / $r['txn'] : 0.0;
+            $r['pct']     = $totalRevenue > 0 ? $r['revenue'] / $totalRevenue * 100 : 0.0;
+        }
+        unset($r);
+        return $rows;
+    };
+    return [
+        'services'   => $decorate($services),
+        'therapists' => $decorate($therapists),
+        'totals'     => [
+            'revenue' => $totalRevenue,
+            'txn'     => $totalTxn,
+            'avg'     => $totalTxn > 0 ? $totalRevenue / $totalTxn : 0.0,
+        ],
+    ];
+}
+
+/** CSV export of a report — always exits. */
+function payments_report_csv(array $report, string $period, string $serviceLabel, string $therapistLabel): void {
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="kiro-revenue-report-' . date('Ymd') . '.csv"');
+    $out = fopen('php://output', 'w');
+    fwrite($out, "\xEF\xBB\xBF"); // UTF-8 BOM so Excel opens it cleanly
+    $n = static fn(float $v): string => number_format($v, 2, '.', '');
+    fputcsv($out, ['Kiro Massage & Therapy - Revenue report']);
+    fputcsv($out, ['Period', $period]);
+    fputcsv($out, ['Treatment filter', $serviceLabel]);
+    fputcsv($out, ['Therapist filter', $therapistLabel]);
+    fputcsv($out, []);
+    fputcsv($out, ['Revenue by treatment']);
+    fputcsv($out, ['Treatment', 'Transactions', 'Revenue', 'Average transaction', '% of total']);
+    foreach ($report['services'] as $r) fputcsv($out, [$r['label'], $r['txn'], $n($r['revenue']), $n($r['avg']), number_format($r['pct'], 1) . '%']);
+    if (!$report['services']) fputcsv($out, ['No paid payments in this period']);
+    fputcsv($out, []);
+    fputcsv($out, ['Revenue by therapist']);
+    fputcsv($out, ['Therapist', 'Transactions', 'Revenue', 'Average transaction', '% of total']);
+    foreach ($report['therapists'] as $r) fputcsv($out, [$r['label'], $r['txn'], $n($r['revenue']), $n($r['avg']), number_format($r['pct'], 1) . '%']);
+    if (!$report['therapists']) fputcsv($out, ['No paid payments in this period']);
+    fputcsv($out, []);
+    fputcsv($out, ['Total', $report['totals']['txn'], $n($report['totals']['revenue']), $n($report['totals']['avg']),
+        $report['totals']['revenue'] > 0 ? '100.0%' : '0.0%']);
+    fclose($out);
+    exit;
+}
+
+/** Dependency-free, paginated PDF export of a report — always exits. */
+function payments_report_pdf(array $report, string $period, string $serviceLabel, string $therapistLabel): void {
+    $ascii = static function (string $s): string {
+        $s = str_replace(['₱', '—', '–', '’', '“', '”', '…'], ['PHP ', '-', '-', "'", '"', '"', '...'], $s);
+        if (function_exists('iconv')) {
+            $c = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s);
+            if ($c !== false) $s = $c;
+        }
+        $s = preg_replace('/[^\x20-\x7E]/', '', $s);
+        return str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $s);
+    };
+    $peso  = static fn(float $v): string => 'PHP ' . number_format($v, 2);
+    $trunc = static fn(string $s, int $n): string => function_exists('mb_substr') ? mb_substr($s, 0, $n) : substr($s, 0, $n);
+
+    $w = 612; $h = 792; $mx = 48; $top = 716; $bottom = 62;
+    $pages = []; $buf = ''; $y = $top;
+
+    $startPage = function () use (&$buf, &$y, $h, $w, $mx, $top, $ascii, $period): void {
+        $buf .= sprintf("0.29 0.36 0.23 rg 0 %d %d 70 re f\n", $h - 70, $w);
+        $buf .= "BT /F1 17 Tf 1 1 1 rg 1 0 0 1 {$mx} " . ($h - 36) . " Tm (" . $ascii('Kiro Massage & Therapy - Revenue report') . ") Tj ET\n";
+        $buf .= "BT /F1 9.5 Tf 0.88 0.91 0.85 rg 1 0 0 1 {$mx} " . ($h - 53) . " Tm (" . $ascii($period) . ") Tj ET\n";
+        $y = $top;
+    };
+    $drawText = function (string $text, float $size, string $font, string $color, float $gap) use (&$buf, &$y, $mx, $ascii): void {
+        $buf .= "BT /{$font} {$size} Tf {$color} rg 1 0 0 1 {$mx} {$y} Tm (" . $ascii($text) . ") Tj ET\n";
+        $y -= $gap;
+    };
+    $drawRule = function () use (&$buf, &$y, $w, $mx): void {
+        $buf .= "0.82 G {$mx} {$y} m " . ($w - $mx) . " {$y} l S\n";
+        $y -= 9;
+    };
+
+    // Build the document as a flat list of operations, then paginate.
+    $ops  = [];
+    $text = static function (string $t, float $size = 10, string $font = 'F1', string $color = '0.12 0.15 0.12', float $gap = 15) use (&$ops): void {
+        $ops[] = ['t' => $t, 'size' => $size, 'font' => $font, 'color' => $color, 'gap' => $gap];
+    };
+    $line = static function () use (&$ops): void { $ops[] = ['rule' => true]; };
+
+    $text('Filters', 9.5, 'F1', '0.35 0.40 0.32', 13);
+    $text('Treatment: ' . $serviceLabel . '    Therapist: ' . $therapistLabel, 9.5, 'F1', '0.20 0.24 0.20', 22);
+    $text('Totals', 12, 'F1', '0.20 0.27 0.16', 18);
+    $text('Total revenue: ' . $peso($report['totals']['revenue'])
+        . '      Paid transactions: ' . $report['totals']['txn']
+        . '      Average transaction: ' . $peso($report['totals']['avg']), 10.5, 'F1', '0.12 0.15 0.12', 22);
+    $line();
+
+    $fmt = static fn(string $name, int $txn, float $rev, float $avg, float $pct): string
+        => sprintf('%-30s%8d%18s%18s%10s', $name, $txn, number_format($rev, 2), number_format($avg, 2), number_format($pct, 1) . '%');
+
+    $text('Revenue by treatment', 12, 'F1', '0.20 0.27 0.16', 18);
+    $text(sprintf('%-30s%8s%18s%18s%10s', 'Treatment', 'Txn', 'Revenue', 'Avg txn', '% total'), 9, 'F2', '0.36 0.40 0.33', 14);
+    $line();
+    if (!$report['services']) {
+        $text('No paid payments in this period.', 9.5, 'F2', '0.40 0.44 0.40', 18);
+    } else {
+        foreach ($report['services'] as $r) $text($fmt($trunc($r['label'], 30), $r['txn'], $r['revenue'], $r['avg'], $r['pct']), 9.5, 'F2', '0.12 0.15 0.12', 15);
+    }
+    $text($fmt('TOTAL', $report['totals']['txn'], $report['totals']['revenue'], $report['totals']['avg'],
+        $report['totals']['revenue'] > 0 ? 100.0 : 0.0), 9.5, 'F2', '0.20 0.27 0.16', 26);
+
+    $text('Revenue by therapist', 12, 'F1', '0.20 0.27 0.16', 18);
+    $text(sprintf('%-30s%8s%18s%18s%10s', 'Therapist', 'Txn', 'Revenue', 'Avg txn', '% total'), 9, 'F2', '0.36 0.40 0.33', 14);
+    $line();
+    if (!$report['therapists']) {
+        $text('No paid payments in this period.', 9.5, 'F2', '0.40 0.44 0.40', 18);
+    } else {
+        foreach ($report['therapists'] as $r) $text($fmt($trunc($r['label'], 30), $r['txn'], $r['revenue'], $r['avg'], $r['pct']), 9.5, 'F2', '0.12 0.15 0.12', 15);
+    }
+    $text($fmt('TOTAL', $report['totals']['txn'], $report['totals']['revenue'], $report['totals']['avg'],
+        $report['totals']['revenue'] > 0 ? 100.0 : 0.0), 9.5, 'F2', '0.20 0.27 0.16', 22);
+    $text('Revenue is counted from payments marked Paid, dated by the payment date (or the appointment date when no payment timestamp exists).',
+        8.5, 'F1', '0.40 0.44 0.40', 12);
+
+    $startPage();
+    foreach ($ops as $op) {
+        $need = isset($op['rule']) ? 9 : $op['gap'] + 2;
+        if ($y - $need < $bottom) { $pages[] = $buf; $buf = ''; $startPage(); }
+        if (isset($op['rule'])) $drawRule();
+        else $drawText($op['t'], $op['size'], $op['font'], $op['color'], $op['gap']);
+    }
+    $pages[] = $buf;
+
+    $totalPages = count($pages);
+    foreach ($pages as $i => &$pb) {
+        $pb .= "BT /F1 8 Tf 0.42 0.46 0.40 rg 1 0 0 1 {$mx} 42 Tm (" . $ascii('Kiro Massage & Therapy') . ") Tj ET\n";
+        $pb .= "BT /F1 8 Tf 0.42 0.46 0.40 rg 1 0 0 1 " . ($w - 140) . " 42 Tm (" . $ascii('Page ' . ($i + 1) . ' of ' . $totalPages) . ") Tj ET\n";
+    }
+    unset($pb);
+
+    $objects = [
+        1 => '<< /Type /Catalog /Pages 2 0 R >>',
+        3 => '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        4 => '<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>',
+    ];
+    $kids = [];
+    foreach ($pages as $i => $content) {
+        $pageObj = 5 + $i * 2;
+        $contObj = $pageObj + 1;
+        $kids[] = $pageObj . ' 0 R';
+        $objects[$pageObj] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {$w} {$h}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {$contObj} 0 R >>";
+        $objects[$contObj] = "<< /Length " . strlen($content) . " >>\nstream\n" . $content . "endstream";
+    }
+    $objects[2] = '<< /Type /Pages /Kids [' . implode(' ', $kids) . '] /Count ' . count($pages) . ' >>';
+    ksort($objects);
+
+    $pdf = "%PDF-1.4\n";
+    $offsets = [];
+    foreach ($objects as $num => $body) {
+        $offsets[$num] = strlen($pdf);
+        $pdf .= $num . " 0 obj\n" . $body . "\nendobj\n";
+    }
+    $max = max(array_keys($objects));
+    $xref = strlen($pdf);
+    $pdf .= "xref\n0 " . ($max + 1) . "\n0000000000 65535 f \n";
+    for ($i = 1; $i <= $max; $i++) $pdf .= sprintf("%010d 00000 n \n", $offsets[$i] ?? 0);
+    $pdf .= "trailer\n<< /Size " . ($max + 1) . " /Root 1 0 R >>\nstartxref\n{$xref}\n%%EOF";
+
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: attachment; filename="kiro-revenue-report-' . date('Ymd') . '.pdf"');
+    header('Content-Length: ' . strlen($pdf));
+    echo $pdf;
+    exit;
+}
+
+/** The refreshable half of the revenue report: stat cards, charts and tables.
+ *  Rendered inline on load and again by the live refresh (admin.js polls it). */
+function payments_report_results(array $report, float $maxSvcRev, float $maxThRev, string $topService, string $topServicePct): void {
+    ?>
+<div class="stats">
+  <div class="stat"><span class="stat-label">Total revenue</span><strong><?= e(money($report['totals']['revenue'])) ?></strong><span class="stat-sub"><?= (int)$report['totals']['txn'] ?> paid transaction<?= $report['totals']['txn'] === 1 ? '' : 's' ?></span></div>
+  <div class="stat"><span class="stat-label">Transactions</span><strong><?= (int)$report['totals']['txn'] ?></strong><span class="stat-sub">payments marked paid</span></div>
+  <div class="stat"><span class="stat-label">Average transaction</span><strong><?= e(money($report['totals']['avg'])) ?></strong><span class="stat-sub">revenue ÷ transactions</span></div>
+  <div class="stat"><span class="stat-label">Top treatment</span><strong class="stat-text"><?= e($topService) ?></strong><span class="stat-sub"><?= e($topServicePct) ?></span></div>
+</div>
+
+<?php if ($report['totals']['txn'] === 0): ?>
+  <p class="empty card"><?= icon('chart', 24) ?><br>No paid payments in this period. Try a wider date range or clear the treatment / therapist filters.</p>
+<?php else: ?>
+
+<div class="grid-1-1">
+  <section class="card">
+    <div class="card-head"><h2>Revenue by treatment</h2><span class="sub">share of total</span></div>
+    <ul class="bars">
+      <?php foreach ($report['services'] as $r): ?>
+        <li>
+          <span class="bar-label"><?= e($r['label']) ?><span class="sub"><?= (int)$r['txn'] ?> txn · <?= number_format($r['pct'], 1) ?>%</span></span>
+          <span class="bar"><span style="width: <?= round($r['revenue'] / $maxSvcRev * 100) ?>%"></span></span>
+          <span class="bar-val tnum"><?= e(money($r['revenue'])) ?></span>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Revenue by therapist</h2><span class="sub">share of total</span></div>
+    <ul class="bars">
+      <?php foreach ($report['therapists'] as $r): ?>
+        <li>
+          <span class="bar-label"><?= e($r['label']) ?><span class="sub"><?= (int)$r['txn'] ?> txn · <?= number_format($r['pct'], 1) ?>%</span></span>
+          <span class="bar"><span style="width: <?= round($r['revenue'] / $maxThRev * 100) ?>%"></span></span>
+          <span class="bar-val tnum"><?= e(money($r['revenue'])) ?></span>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  </section>
+</div>
+
+<div class="grid-1-1">
+  <section class="card">
+    <div class="card-head"><h2>Revenue by treatment</h2></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Treatment</th><th class="right">Txn</th><th class="right">Revenue</th><th class="right">Avg</th><th class="right">% of total</th></tr></thead>
+      <tbody>
+        <?php foreach ($report['services'] as $r): ?>
+          <tr>
+            <td><?= e($r['label']) ?></td>
+            <td class="right tnum"><?= (int)$r['txn'] ?></td>
+            <td class="right tnum"><?= e(money($r['revenue'])) ?></td>
+            <td class="right tnum"><?= e(money($r['avg'])) ?></td>
+            <td class="right tnum"><?= number_format($r['pct'], 1) ?>%</td>
+          </tr>
+        <?php endforeach; ?>
+      </tbody>
+      <tfoot><tr>
+        <th>Total</th>
+        <th class="right tnum"><?= (int)$report['totals']['txn'] ?></th>
+        <th class="right tnum"><?= e(money($report['totals']['revenue'])) ?></th>
+        <th class="right tnum"><?= e(money($report['totals']['avg'])) ?></th>
+        <th class="right tnum">100.0%</th>
+      </tr></tfoot>
+    </table></div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Revenue by therapist</h2></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Therapist</th><th class="right">Txn</th><th class="right">Revenue</th><th class="right">Avg</th><th class="right">% of total</th></tr></thead>
+      <tbody>
+        <?php foreach ($report['therapists'] as $r): ?>
+          <tr>
+            <td><?= e($r['label']) ?></td>
+            <td class="right tnum"><?= (int)$r['txn'] ?></td>
+            <td class="right tnum"><?= e(money($r['revenue'])) ?></td>
+            <td class="right tnum"><?= e(money($r['avg'])) ?></td>
+            <td class="right tnum"><?= number_format($r['pct'], 1) ?>%</td>
+          </tr>
+        <?php endforeach; ?>
+      </tbody>
+      <tfoot><tr>
+        <th>Total</th>
+        <th class="right tnum"><?= (int)$report['totals']['txn'] ?></th>
+        <th class="right tnum"><?= e(money($report['totals']['revenue'])) ?></th>
+        <th class="right tnum"><?= e(money($report['totals']['avg'])) ?></th>
+        <th class="right tnum">100.0%</th>
+      </tr></tfoot>
+    </table></div>
+  </section>
+</div>
+
+<?php endif;
+}
+
+/* ---- Resolve the report parameters (with presets + validation) ---- */
+$reportPresets = [
+    'this_month' => ['This month',   date('Y-m-01'), date('Y-m-t')],
+    'last_month' => ['Last month',   date('Y-m-01', strtotime('first day of last month')), date('Y-m-t', strtotime('last day of last month'))],
+    'last_30'    => ['Last 30 days', date('Y-m-d', strtotime('-29 days')), date('Y-m-d')],
+    'this_year'  => ['This year',    date('Y-01-01'), date('Y-12-31')],
+];
+$rPreset = $_GET['rrange'] ?? ((isset($_GET['rfrom']) || isset($_GET['rto'])) ? 'custom' : 'this_month');
+if (isset($reportPresets[$rPreset])) {
+    [, $rFrom, $rTo] = $reportPresets[$rPreset];
+} else {
+    $rFrom = valid_date($_GET['rfrom'] ?? '') ? $_GET['rfrom'] : date('Y-m-01');
+    $rTo   = valid_date($_GET['rto'] ?? '')   ? $_GET['rto']   : date('Y-m-d');
+    if ($rTo < $rFrom) { [$rFrom, $rTo] = [$rTo, $rFrom]; }
+}
+$rService   = (int)($_GET['rsvc'] ?? 0);
+$rTherapist = (int)($_GET['rth'] ?? 0);
+
+$svcOptions = $pdo->query('SELECT service_id, name FROM services ORDER BY name')->fetchAll();
+$thOptions  = $pdo->query('SELECT therapist_id, full_name FROM therapists ORDER BY full_name')->fetchAll();
+$rServiceLabel = 'All treatments';
+foreach ($svcOptions as $s) if ((int)$s['service_id'] === $rService) $rServiceLabel = $s['name'];
+$rTherapistLabel = 'All therapists';
+foreach ($thOptions as $t) if ((int)$t['therapist_id'] === $rTherapist) $rTherapistLabel = $t['full_name'];
+
+$report       = payments_revenue_report($pdo, $rFrom, $rTo, $rService, $rTherapist);
+$reportPeriod = fmt_date($rFrom, 'M j, Y') . ' – ' . fmt_date($rTo, 'M j, Y');
+
+// Exports stream their own output, so they must run before any HTML is sent.
+if ($view === 'records' && ($export = $_GET['export'] ?? '') !== '') {
+    if ($export === 'csv') payments_report_csv($report, $reportPeriod, $rServiceLabel, $rTherapistLabel);
+    if ($export === 'pdf') payments_report_pdf($report, $reportPeriod, $rServiceLabel, $rTherapistLabel);
+}
+
+// Links that keep the current report filters intact.
+$rurl = static function (array $over = []) {
+    return 'payments.php?' . http_build_query(array_filter(array_merge([
+        'view'   => 'records',
+        'rrange' => $_GET['rrange'] ?? '',
+        'rfrom'  => $_GET['rfrom'] ?? '',
+        'rto'    => $_GET['rto'] ?? '',
+        'rsvc'   => $_GET['rsvc'] ?? '',
+        'rth'    => $_GET['rth'] ?? '',
+        'status' => $_GET['status'] ?? '',
+        'method' => $_GET['method'] ?? '',
+        'q'      => $_GET['q'] ?? '',
+    ], $over), static fn($v) => $v !== '' && $v !== null));
+};
+
+$maxSvcRev     = 1.0;
+foreach ($report['services'] as $r) $maxSvcRev = max($maxSvcRev, $r['revenue']);
+$maxThRev      = 1.0;
+foreach ($report['therapists'] as $r) $maxThRev = max($maxThRev, $r['revenue']);
+$topService    = $report['services'][0]['label'] ?? '—';
+$topServicePct = $report['services'] ? number_format($report['services'][0]['pct'], 1) . '% of revenue' : 'No data yet';
+
+// Live refresh: hand back just the report results so admin.js can swap them in
+// without reloading the page or disturbing the filter form.
+if ($view === 'records' && ($_GET['partial'] ?? '') === 'results') {
+    payments_report_results($report, $maxSvcRev, $maxThRev, $topService, $topServicePct);
+    exit;
+}
 
 $count = count($pending);
 $subtitle = $view === 'pending'
@@ -246,6 +629,65 @@ echo ocr_style();
 <?php /* ============================= RECORDS ============================= */ ?>
 <?php else: ?>
 
+<h2 class="section-title">Revenue report</h2>
+
+<?php /* ---------- Report controls ---------- */ ?>
+<section class="card">
+  <div class="card-head">
+    <h2>Build a report</h2>
+    <span class="sub">Paid payments only · segmented by treatment and therapist</span>
+  </div>
+
+  <div class="toolbar">
+    <nav class="segmented" aria-label="Report date range">
+      <?php foreach ($reportPresets as $key => [$label]): ?>
+        <a href="<?= e($rurl(['rrange' => $key])) ?>" <?= $rPreset === $key ? 'aria-current="true"' : '' ?>><?= $label ?></a>
+      <?php endforeach; ?>
+    </nav>
+  </div>
+
+  <form method="GET" class="report-form">
+    <input type="hidden" name="view" value="records">
+    <?php foreach (['status', 'method', 'q'] as $keep): if (($_GET[$keep] ?? '') !== ''): ?>
+      <input type="hidden" name="<?= $keep ?>" value="<?= e($_GET[$keep]) ?>">
+    <?php endif; endforeach; ?>
+    <div class="filter-bar" style="margin-top:14px">
+      <div><label for="rfrom">From</label><input type="date" id="rfrom" name="rfrom" value="<?= e($rFrom) ?>"></div>
+      <div><label for="rto">To</label><input type="date" id="rto" name="rto" value="<?= e($rTo) ?>"></div>
+      <div><label for="rsvc">Treatment</label>
+        <select id="rsvc" name="rsvc">
+          <option value="0">All treatments</option>
+          <?php foreach ($svcOptions as $s): ?>
+            <option value="<?= (int)$s['service_id'] ?>" <?= $rService === (int)$s['service_id'] ? 'selected' : '' ?>><?= e($s['name']) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div><label for="rth">Therapist</label>
+        <select id="rth" name="rth">
+          <option value="0">All therapists</option>
+          <?php foreach ($thOptions as $t): ?>
+            <option value="<?= (int)$t['therapist_id'] ?>" <?= $rTherapist === (int)$t['therapist_id'] ? 'selected' : '' ?>><?= e($t['full_name']) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <button class="btn btn-primary"><?= icon('chart', 16) ?> Generate report</button>
+    </div>
+  </form>
+
+  <div class="report-export">
+    <a class="btn btn-ghost btn-sm" href="<?= e($rurl(['export' => 'csv'])) ?>">Download CSV</a>
+    <a class="btn btn-ghost btn-sm" href="<?= e($rurl(['export' => 'pdf'])) ?>">Download PDF</a>
+    <span class="sub report-period"><?= e($reportPeriod) ?> · <?= e($rServiceLabel) ?> · <?= e($rTherapistLabel) ?></span>
+  </div>
+</section>
+
+<?php /* ---------- Aggregate metrics, charts and tables (live-refreshable) ---------- */ ?>
+<div id="reportResults">
+<?php payments_report_results($report, $maxSvcRev, $maxThRev, $topService, $topServicePct); ?>
+</div>
+
+<h2 class="section-title">All payment records</h2>
+
 <form method="GET" class="filter-bar">
   <div><label>Status</label><select name="status" onchange="this.form.submit()">
     <option value="">All</option>
@@ -260,6 +702,9 @@ echo ocr_style();
   </select></div>
   <div class="span-2"><label>Search</label><input type="search" name="q" value="<?= e($q) ?>" placeholder="Booking ID, client, or reference…"></div>
   <input type="hidden" name="view" value="records">
+  <?php foreach (['rrange', 'rfrom', 'rto', 'rsvc', 'rth'] as $keep): if (($_GET[$keep] ?? '') !== ''): ?>
+    <input type="hidden" name="<?= $keep ?>" value="<?= e($_GET[$keep]) ?>">
+  <?php endif; endforeach; ?>
   <button class="btn btn-ghost">Filter</button>
 </form>
 

@@ -22,7 +22,7 @@ include __DIR__ . '/includes/header.php';
 <section class="section section-tight">
   <div class="wrap t-grid">
     <?php foreach ($therapists as $t) echo therapist_card($t, $offers[$t['therapist_id']] ?? []); ?>
-    <?php if (!$therapists): ?><p class="empty">Our team page is being updated. Call <?= e(BUSINESS_PHONE) ?> to book.</p><?php endif; ?>
+    <?php if (!$therapists): ?><p class="empty"><?= icon('users', 26) ?>Our team page is being updated. Call <?= e(BUSINESS_PHONE) ?> to book.</p><?php endif; ?>
   </div>
 </section>
 <?php include __DIR__ . '/includes/footer.php'; ?>

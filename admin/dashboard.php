@@ -79,7 +79,7 @@ admin_header('Overview', e(fmt_date($today, 'l, F j, Y')),
       <a href="bookings.php" class="link">Full schedule <?= icon('arrow', 14) ?></a>
     </div>
     <?php if (!$todayList): ?>
-      <p class="empty">No appointments today. Walk-ins can be added from the Schedule page.</p>
+      <p class="empty"><?= icon('calendar', 26) ?>No appointments today. Walk-ins can be added from the Schedule page.</p>
     <?php else: ?>
       <div class="table-wrap"><table>
         <thead><tr><th>Time</th><th>Client</th><th>Treatment</th><th>Therapist</th><th>Status</th></tr></thead>

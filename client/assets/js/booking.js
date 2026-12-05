@@ -246,7 +246,7 @@
       return;
     }
     const req = ++slotReq;
-    area.innerHTML = '<p class="muted">Checking free times…</p>';
+    area.innerHTML = '<p class="is-loading">Checking free times…</p>';
     fetch(`api/availability.php?therapist_id=${state.therapist.id}&service_id=${state.service.id}&date=${state.date}`)
       .then((r) => r.json())
       .then((data) => {
@@ -280,7 +280,7 @@
     state.auto = null;
     state.date = null;
     state.time = null;
-    box.innerHTML = '<p class="muted">Finding the best available time…</p>';
+    box.innerHTML = '<p class="is-loading">Finding the best available time…</p>';
     $('autoActions').hidden = true;
     sync();
 

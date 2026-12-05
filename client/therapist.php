@@ -11,7 +11,7 @@ $t = $stmt->fetch();
 if (!$t) {
     $pageTitle = 'Therapist not found';
     include __DIR__ . '/includes/header.php';
-    echo '<section class="section wrap"><p class="empty">We couldn’t find that therapist. <a href="therapists.php" class="link">See our whole team</a>.</p></section>';
+    echo '<section class="section wrap"><p class="empty">' . icon('search', 26) . 'We couldn’t find that therapist. <a href="therapists.php" class="link">See our whole team</a>.</p></section>';
     include __DIR__ . '/includes/footer.php';
     exit;
 }

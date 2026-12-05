@@ -725,3 +725,48 @@ textarea { resize: vertical; }
 .auto-none strong { font-family: var(--serif); font-weight: 400; font-size: 1.25rem; color: #7a5520; }
 .auto-none p { margin: 0; color: #8a6b3a; }
 .auto-actions { margin-top: 14px; }
+
+/* ==========================================================
+   v5 — polish pass: motion, empty & loading states, a11y
+   ========================================================== */
+html { scroll-behavior: smooth; }
+
+/* Softer, more tactile interactive feedback */
+.btn { transition: background-color .18s ease, color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+.btn:hover { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(31, 42, 30, .10); }
+.btn:active { transform: translateY(0); box-shadow: none; }
+.btn-primary:hover { box-shadow: 0 8px 20px rgba(51, 66, 42, .26); }
+.btn-light:hover { box-shadow: 0 8px 20px rgba(0, 0, 0, .16); }
+.btn:disabled, .btn:disabled:hover { transform: none; box-shadow: none; }
+input, select, textarea { transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
+.nav-links a, .nav-quiet { transition: background-color .15s ease, color .15s ease; }
+
+/* Cards/rows that respond to the pointer get a gentle lift */
+.t-card, .service-row, .booking-row, .mini-services a, .treatment-menu a, .method-card, .choice, .slot, .date-chip, .cal-cell {
+  transition: box-shadow .2s ease, transform .2s ease, border-color .2s ease, background-color .2s ease, color .2s ease;
+}
+.t-card:hover { transform: translateY(-3px); box-shadow: 0 12px 34px rgba(31, 42, 30, .14); }
+.service-row:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(31, 42, 30, .10); }
+.booking-row:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(31, 42, 30, .08); }
+
+/* ---------- Empty states (additive: keep the existing dashed box) ---------- */
+.empty .icon, .empty-block .icon { display: block; margin: 0 auto 10px; color: var(--olive); opacity: .75; }
+.empty-block > p + a, .empty-block > a:first-child { margin-top: 4px; }
+.empty-inline { color: var(--muted); font-style: italic; }
+
+/* ---------- Loading indicators (async: availability, auto-schedule, OCR) ---------- */
+.is-loading, .ocr-loading, .cal-loading {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  margin: 0; padding: 18px; color: var(--muted); text-align: center;
+}
+.is-loading::before, .ocr-loading::before, .cal-loading::before {
+  content: ''; flex-shrink: 0; width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid var(--line); border-top-color: var(--olive);
+  animation: kiro-spin .7s linear infinite;
+}
+@keyframes kiro-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:hover, .t-card:hover, .service-row:hover, .booking-row:hover { transform: none; }
+  .is-loading::before, .ocr-loading::before, .cal-loading::before { animation: none; }
+}

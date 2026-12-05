@@ -103,6 +103,7 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: .
 .alert-success { background: var(--olive-soft); border-color: #cdd8bf; color: var(--olive-deep); }
 .alert-error { background: var(--red-soft); border-color: #ecc8be; color: #7d2e1f; }
 .alert-info { background: var(--blue-soft); border-color: #cad7e2; color: #2d4554; }
+.alert-warning { background: var(--amber-soft); border-color: #e6d3ab; color: #7a5520; }
 .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .76rem; font-weight: 600; white-space: nowrap; }
 .badge-pending { background: var(--amber-soft); color: #7a5520; }
 .badge-confirmed { background: var(--olive-soft); color: var(--olive-deep); }
@@ -446,3 +447,65 @@ td form { margin: 0; }
 .filter-bar { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .filter-bar label { font-size: .78rem; }
 .filter-bar select, .filter-bar input { width: auto; }
+
+/* Revenue report (Payments → Records) */
+.report-form { margin: 0; }
+.report-export { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.report-period { margin-left: auto; }
+tfoot th { border-top: 1px solid var(--line-strong); border-bottom: 0; }
+@media (max-width: 700px) { .report-period { margin-left: 0; } }
+
+/* ==========================================================
+   v4 — polish pass: motion, empty & loading states, dialogs
+   ========================================================== */
+
+/* Softer, more tactile interactive feedback */
+.btn { transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease, color .16s ease; }
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: translateY(0); }
+.btn-primary:hover { box-shadow: 0 6px 16px rgba(51, 66, 42, .22); }
+.btn-dark:hover { box-shadow: 0 6px 16px rgba(0, 0, 0, .18); }
+.btn-ghost:hover, .btn-icon:hover { box-shadow: 0 4px 12px rgba(31, 42, 30, .07); }
+.sb-link, .segmented a { transition: background-color .15s ease, color .15s ease; }
+input, select, textarea { transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
+
+/* Cards and dashboard stat cells */
+.card { transition: box-shadow .18s ease, border-color .18s ease; }
+.stat { transition: background-color .15s ease; }
+.stat:hover { background: #fbfcfa; }
+
+/* Table rows: easy horizontal scanning */
+tbody tr { transition: background-color .12s ease; }
+tbody tr:hover td, tbody tr:hover th { background: #f7f9f4; }
+
+/* ---------- Empty states ---------- */
+.empty { padding: 32px 20px; }
+.empty .icon { color: var(--olive); opacity: .75; }
+
+/* ---------- Loading indicator (async operations) ---------- */
+.is-loading, .loading {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  margin: 0; padding: 20px; color: var(--muted);
+}
+.is-loading::before, .loading::before {
+  content: ''; flex-shrink: 0; width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid var(--line); border-top-color: var(--olive);
+  animation: kiro-spin .7s linear infinite;
+}
+@keyframes kiro-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Dialog (modal) open transitions ---------- */
+.dialog[open] { animation: kiro-dialog-in .2s ease-out; }
+.dialog[open]::backdrop { animation: kiro-fade-in .2s ease-out; }
+@keyframes kiro-dialog-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes kiro-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- Responsive / overflow guardrails ---------- */
+.content > *, .stack > *, .card { min-width: 0; }
+img { max-width: 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn:hover { transform: none; }
+  .is-loading::before, .loading::before,
+  .dialog[open], .dialog[open]::backdrop { animation: none; }
+}

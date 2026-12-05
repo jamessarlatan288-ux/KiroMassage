@@ -61,7 +61,7 @@ include __DIR__ . '/includes/header.php';
     <?php if ($upcoming): ?>
       <div class="booking-list"><?php foreach ($upcoming as $b) echo booking_row($b); ?></div>
     <?php else: ?>
-      <div class="empty-block"><p>No upcoming bookings.</p><a href="book.php" class="btn btn-primary btn-sm">Book a session</a></div>
+      <div class="empty-block"><?= icon('calendar', 26) ?><p>No upcoming bookings.</p><a href="book.php" class="btn btn-primary btn-sm">Book a session</a></div>
     <?php endif; ?>
 
     <?php if ($past): ?>

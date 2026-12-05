@@ -72,6 +72,56 @@
     cb.addEventListener('change', sync); sync();
   });
 
+  // Revenue report (Payments → Records): apply filters as soon as they change.
+  // The Generate report button still works as a fallback.
+  const reportForm = document.querySelector('.report-form');
+  if (reportForm) {
+    reportForm.querySelectorAll('input, select').forEach((f) => {
+      if (f.type === 'hidden') return;
+      f.addEventListener('change', () => {
+        if (reportForm.requestSubmit) reportForm.requestSubmit();
+        else reportForm.submit();
+      });
+    });
+  }
+
+  // Revenue report (Payments → Records): live numbers. Polls the report
+  // fragment so a payment approved elsewhere shows up on its own — paused
+  // while the tab is hidden, refreshed as soon as it comes back.
+  const reportResults = document.getElementById('reportResults');
+  if (reportResults) {
+    // Non-destructive warning shown only after repeated refresh failures.
+    const reportWarn = document.createElement('div');
+    reportWarn.className = 'alert alert-warning';
+    reportWarn.setAttribute('role', 'status');
+    reportWarn.hidden = true;
+    reportWarn.textContent = 'Live refresh is having trouble reaching the server — the figures below may be out of date. They’ll update on their own once the connection is back.';
+    reportResults.parentNode.insertBefore(reportWarn, reportResults);
+
+    let busy = false;
+    let failures = 0;
+    const refreshReport = () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      const url = location.pathname + location.search + (location.search ? '&' : '?') + 'partial=results';
+      fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))))
+        .then((html) => {
+          reportResults.innerHTML = html;
+          failures = 0;
+          reportWarn.hidden = true;
+        })
+        .catch((err) => {
+          failures += 1;
+          console.warn('Kiro: revenue report refresh failed (attempt ' + failures + ')', err);
+          if (failures >= 2) reportWarn.hidden = false;
+        })
+        .finally(() => { busy = false; });
+    };
+    setInterval(refreshReport, 15000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshReport(); });
+  }
+
   // Live session timers
   const timers = document.querySelectorAll('.timer[data-start]');
   if (timers.length) {

@@ -44,7 +44,7 @@ include __DIR__ . '/includes/header.php';
           </div>
         </article>
       <?php endforeach; ?>
-      <?php if (!$services): ?><p class="empty">Our treatment list is being updated. Call <?= e(BUSINESS_PHONE) ?> to book.</p><?php endif; ?>
+      <?php if (!$services): ?><p class="empty"><?= icon('tag', 26) ?>Our treatment list is being updated. Call <?= e(BUSINESS_PHONE) ?> to book.</p><?php endif; ?>
     </div>
   </div>
 </section>
