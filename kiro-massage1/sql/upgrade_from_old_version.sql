@@ -1,8 +1,0 @@
--- ============================================================
---  Upgrading from an older version?
---  You don't need to run anything: the first time any page loads,
---  the site adds the new tables and columns automatically
---  (see ensure_schema() in shared/functions.php).
---
---  This file only exists for reference / manual upgrades.
--- ============================================================
