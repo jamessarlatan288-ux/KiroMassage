@@ -376,30 +376,38 @@
     const a = state.auto;
     if (!a || !a.appointment) { box.innerHTML = ''; $('autoActions').hidden = true; return; }
     $('autoActions').hidden = false;
-    const ap = a.appointment;
+
+    // The card at the top always shows the client's CURRENT choice: the
+    // auto-recommended slot until they pick something else, or the alternative
+    // they tapped. An explicit choice is never overwritten by the recommendation.
+    const fromAlt = a.selected != null && a.selected !== 'rec';
+    const shown   = a.selected === 'rec' ? a.appointment
+                  : (fromAlt ? a.alternatives[a.selected] : null);
+    const card    = shown || a.appointment;        // default view = the recommendation
+    const chosen  = !!shown;
 
     const alts = a.alternatives.length
       ? `<div class="auto-alts"><h4>Other available times</h4><div class="auto-alt-list">
           ${a.alternatives.map((x, i) => `<button type="button" class="auto-alt ${a.selected === i ? 'is-selected' : ''}"
               data-alt="${i}" aria-pressed="${a.selected === i}">
-              <strong>${shortDate(x.date)}</strong><span>${fmtTime(x.time)} · ${esc(x.therapist_name)}</span></button>`).join('')}
+              <strong>${shortDate(x.date)}</strong><span>${fmtTime(x.time)} – ${fmtTime(x.end_time)} · ${esc(x.therapist_name)}</span></button>`).join('')}
          </div></div>`
       : '';
 
     box.innerHTML = `
-      <div class="auto-card ${a.selected === 'rec' ? 'is-accepted' : ''}">
-        <span class="auto-tag">Recommended appointment</span>
+      <div class="auto-card ${chosen ? 'is-accepted' : ''}">
+        <span class="auto-tag">${fromAlt ? 'Your selected time' : 'Recommended appointment'}</span>
         <div class="auto-when">
-          <strong>${longDate(ap.date)}</strong>
-          <span class="auto-time">${fmtTime(ap.time)} – ${fmtTime(ap.end_time)}</span>
+          <strong>${longDate(card.date)}</strong>
+          <span class="auto-time">${fmtTime(card.time)} – ${fmtTime(card.end_time)}</span>
         </div>
         <dl class="auto-meta">
-          <div><dt>Therapist</dt><dd>${esc(ap.therapist_name)}</dd></div>
+          <div><dt>Therapist</dt><dd>${esc(card.therapist_name)}</dd></div>
           <div><dt>Treatment</dt><dd>${esc(state.service.name)} · ${state.service.duration} min</dd></div>
         </dl>
         <div class="auto-btns">
-          ${a.selected === 'rec'
-            ? `<span class="auto-ok">Selected — continue below</span>
+          ${chosen
+            ? `<span class="auto-ok">Selected — booking summary updated below</span>
                <button type="button" class="btn btn-ghost btn-sm" data-decline>Clear</button>`
             : `<button type="button" class="btn btn-primary btn-sm" data-accept>Accept this time</button>`}
         </div>
@@ -446,7 +454,7 @@
         <div class="modal-backdrop" data-close-modal></div>
         <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="autoNoneTitle">
           <h3 id="autoNoneTitle" class="modal-title">No Available Schedule</h3>
-          <p class="modal-body">Sorry, there are no other available schedules for this therapist at the moment. Please try again later or choose another therapist.</p>
+          <p class="modal-body">No other available schedules for this therapist. Please try again later or choose another therapist.</p>
           <div class="modal-actions">
             <button type="button" class="btn btn-primary btn-sm" data-close-modal>Got it</button>
           </div>
