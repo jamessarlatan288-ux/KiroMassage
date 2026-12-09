@@ -1,0 +1,2 @@
+# Keeps the private /uploads/payments folder in version control
+# without ever committing the receipt images inside it.

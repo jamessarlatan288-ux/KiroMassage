@@ -1,0 +1,19 @@
+# Local, non-public configuration holding real credentials
+/config/db.local.php
+
+# Private uploads that must never be committed
+/uploads/payments/*
+!/uploads/payments/.gitkeep
+
+# Private client identification photos
+/client/id_photo*.jpeg
+
+# Real database dumps (contain live customer data)
+/sql/backup_local_*.sql
+
+# Local build output
+/_deploy/
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db

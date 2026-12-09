@@ -1,0 +1,44 @@
+name: Deploy to InfinityFree
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Create db.local.php from secrets
+        run: |
+          cat > config/db.local.php <<'EOF'
+          <?php
+          define('DB_HOST', '${{ secrets.DB_HOST }}');
+          define('DB_PORT', '3306');
+          define('DB_NAME', '${{ secrets.DB_NAME }}');
+          define('DB_USER', '${{ secrets.DB_USER }}');
+          define('DB_PASS', '${{ secrets.DB_PASS }}');
+          define('TESSERACT_PATH', '');
+          EOF
+
+      - name: Upload to InfinityFree over FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          server-dir: /htdocs/
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/.github/**
+            **/_deploy/**
+            **/docs/**
+            **/tools/**
+            **/sql/**
+            **/*.sql
+            **/README.md
+            **/.gitignore

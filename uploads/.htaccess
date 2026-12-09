@@ -1,0 +1,22 @@
+# ============================================================
+#  /uploads is PRIVATE.
+#  Payment receipts are served ONLY through admin/proof.php for
+#  logged-in staff. Nothing here is reachable over the web.
+# ============================================================
+
+# 1. Deny every direct request
+<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>
+
+# 2. Belt and braces: never execute anything in here
+<IfModule mod_php.c>
+  php_flag engine off
+</IfModule>
+Options -Indexes -ExecCGI
+AddType text/plain .php .php3 .php4 .php5 .php7 .php8 .phtml .pl .py .cgi .asp .sh
+RemoveHandler .php .php3 .php4 .php5 .php7 .php8 .phtml

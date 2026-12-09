@@ -1,0 +1,44 @@
+# ============================================================
+#  Kiro Massage & Therapy — site-wide Apache rules
+#  Works on InfinityFree (Apache 2.4 / LiteSpeed) and on XAMPP.
+# ============================================================
+
+# --- No directory listings ---
+Options -Indexes
+DirectoryIndex index.php
+
+# --- Never serve developer / sensitive file types ---
+<FilesMatch "\.(sql|md|log|ini|bak|old|orig|sh|lock|yml|yaml|json)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# --- Never expose the Git folder (it is also excluded from the upload) ---
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^\.git(/|$) - [F,L]
+</IfModule>
+
+# --- Basic security headers ---
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+</IfModule>
+
+# --- Force HTTPS -------------------------------------------------------------
+#  Leave this COMMENTED OUT until the free SSL certificate shows as ACTIVE in
+#  the InfinityFree control panel. Turning it on too early makes the site
+#  unreachable. When SSL is active, delete the two "#" marks below.
+#
+# <IfModule mod_rewrite.c>
+#   RewriteEngine On
+#   RewriteCond %{HTTPS} !=on
+#   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+# </IfModule>

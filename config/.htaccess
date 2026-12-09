@@ -1,0 +1,9 @@
+# Block all web access to /config (database credentials live here).
+# The application still reads these files directly from disk.
+<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>
