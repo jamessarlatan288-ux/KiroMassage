@@ -100,11 +100,6 @@ function get_db(): PDO {
         } catch (PDOException $e) {
             error_log('Kiro DB connection failed: ' . $e->getMessage());
             http_response_code(500);
-            if (($_GET['kirodbg'] ?? '') === 'show') {
-                die('DB DEBUG: host=' . DB_HOST . ' name=' . DB_NAME . ' user=' . DB_USER
-                    . ' passlen=' . strlen((string) DB_PASS)
-                    . ' | ' . $e->getMessage());
-            }
             die('Database connection failed. Check the settings in config/db.php.');
         }
     }
