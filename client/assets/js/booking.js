@@ -30,7 +30,8 @@
     step: 1, method: null,
     service: null, therapist: null, anyTherapist: false,
     date: null, time: null,
-    auto: null,            // { appointment, alternatives, accepted }
+    auto: null,            // { appointment, alternatives, accepted, selected }
+    autoSeen: {},          // "date|H:i|therapist_id" already offered (Find another time)
     calMonth: D.today.slice(0, 7), calDays: {},
     serviceAvail: null,    // { <serviceId>: {found, date, time, therapist_name} } for Automatic mode
     availWindow: 30,
@@ -50,6 +51,8 @@
     if (m !== 'auto') state.anyTherapist = false;   // "any therapist" only makes sense with automatic
     if (state.anyTherapist) state.therapist = null;
     state.time = null;
+    state.auto = null;
+    state.autoSeen = {};
     if (m === 'auto') loadServiceAvailability();    // Automatic lists only truly bookable treatments
     renderMethodCards();
     applyServiceAvailability();
@@ -79,6 +82,7 @@
         if (state.therapist && !state.therapist.services.includes(state.service.id)) state.therapist = null;
         state.time = null;
         state.auto = null;
+        state.autoSeen = {};
         state.calDays = {};
         if (state.date) { /* keep the chosen day — the month list reloads on step 3 */ }
         sync();
@@ -171,6 +175,7 @@
         else { state.anyTherapist = false; state.therapist = D.therapists.find((t) => t.id === Number(inp.value)); }
         state.time = null;
         state.auto = null;
+        state.autoSeen = {};
         state.calDays = {};
         sync();
       });
@@ -272,40 +277,97 @@
   }
 
   /* ---------- step 3b: automatic scheduling ---------- */
+  const candKey = (c) => `${c.date}|${c.time}|${c.therapist_id}`;
+
+  /* Mirror whichever candidate is currently chosen into the booking state so
+   * the summary, the hidden form fields and the review step stay in step with
+   * the card the client tapped. Reads ONE candidate only — it never mutates or
+   * reuses any other card's data. */
+  function applyAutoSelection(a) {
+    const c = !a ? null
+      : (a.selected === 'rec' ? a.appointment
+        : (a.selected != null ? a.alternatives[a.selected] : null));
+    if (!c) { state.date = null; state.time = null; return; }
+    state.date = c.date;
+    state.time = c.time;
+    state.therapist = D.therapists.find((t) => t.id === c.therapist_id) || state.therapist;
+    state.anyTherapist = false;
+  }
+
   let autoReq = 0;
-  function runAutoSchedule() {
+  function runAutoSchedule(more = false) {
     const box = $('autoResult');
     if (!state.service) { box.innerHTML = ''; return; }
     const req = ++autoReq;
-    state.auto = null;
-    state.date = null;
-    state.time = null;
-    box.innerHTML = '<p class="is-loading">Finding the best available time…</p>';
-    $('autoActions').hidden = true;
+
+    // Keep everything we are currently showing. If "Find another time" comes
+    // back empty we restore this, so the client never loses the cards in view.
+    const prev = state.auto;
+
+    // A fresh search starts a new "seen" set; "Find another time" builds on it.
+    if (!more) {
+      state.autoSeen = {};
+      state.auto = null;
+      applyAutoSelection(null);
+    }
+    box.innerHTML = `<p class="is-loading">${more ? 'Looking for other times…' : 'Finding the best available time…'}</p>`;
+    if (!more) $('autoActions').hidden = true;
     sync();
 
     const tid = state.therapist ? state.therapist.id : 0;
     const from = D.preselect.date && D.preselect.date >= D.today ? D.preselect.date : D.today;
-    fetch(`api/auto_schedule.php?service_id=${state.service.id}&therapist_id=${tid}&date=${from}`)
+    const seen = Object.keys(state.autoSeen);
+    const url = `api/auto_schedule.php?service_id=${state.service.id}&therapist_id=${tid}&date=${from}`
+      + (seen.length ? `&exclude=${encodeURIComponent(seen.join(','))}` : '');
+
+    fetch(url)
       .then((r) => r.json())
       .then((data) => {
         if (req !== autoReq) return;
         if (!data.found) {
-          box.innerHTML = `<div class="auto-none">
-              <strong>No available appointment found.</strong>
-              <p>Please choose another date or use Manual Scheduling.</p>
-              <button type="button" class="btn btn-ghost btn-sm" data-goto-manual>Switch to manual scheduling</button>
-            </div>`;
-          box.querySelector('[data-goto-manual]').addEventListener('click', () => setMethod('manual'));
-          sync();
+          if (more) {
+            // Nothing new to add — bring back the set that was on screen and
+            // tell the client, instead of leaving empty cards behind.
+            state.auto = prev;
+            applyAutoSelection(prev);
+            renderAutoResult();
+            sync();
+            showNoSchedulePopup();
+          } else {
+            state.auto = null;
+            box.innerHTML = `<div class="auto-none">
+                <strong>No available appointment found.</strong>
+                <p>Please choose another date or use Manual Scheduling.</p>
+                <button type="button" class="btn btn-ghost btn-sm" data-goto-manual>Switch to manual scheduling</button>
+              </div>`;
+            box.querySelector('[data-goto-manual]').addEventListener('click', () => setMethod('manual'));
+            $('autoActions').hidden = true;
+            sync();
+          }
           return;
         }
-        state.auto = { appointment: data.appointment, alternatives: data.alternatives || [], accepted: false };
+        const list = [data.appointment, ...(data.alternatives || [])];
+        list.forEach((c) => { state.autoSeen[candKey(c)] = true; });
+        state.auto = {
+          appointment: data.appointment,
+          alternatives: data.alternatives || [],
+          accepted: false,
+          selected: null,
+        };
+        applyAutoSelection(state.auto);
         renderAutoResult();
         sync();
       })
       .catch(() => {
-        if (req === autoReq) box.innerHTML = '<p class="empty">Could not reach the scheduler. Check your connection, or switch to manual scheduling.</p>';
+        if (req !== autoReq) return;
+        if (more && prev) {
+          state.auto = prev;
+          applyAutoSelection(prev);
+          renderAutoResult();
+          sync();
+        } else {
+          box.innerHTML = '<p class="empty">Could not reach the scheduler. Check your connection, or switch to manual scheduling.</p>';
+        }
       });
   }
 
@@ -318,13 +380,14 @@
 
     const alts = a.alternatives.length
       ? `<div class="auto-alts"><h4>Other available times</h4><div class="auto-alt-list">
-          ${a.alternatives.map((x, i) => `<button type="button" class="auto-alt" data-alt="${i}">
+          ${a.alternatives.map((x, i) => `<button type="button" class="auto-alt ${a.selected === i ? 'is-selected' : ''}"
+              data-alt="${i}" aria-pressed="${a.selected === i}">
               <strong>${shortDate(x.date)}</strong><span>${fmtTime(x.time)} · ${esc(x.therapist_name)}</span></button>`).join('')}
          </div></div>`
       : '';
 
     box.innerHTML = `
-      <div class="auto-card ${a.accepted ? 'is-accepted' : ''}">
+      <div class="auto-card ${a.selected === 'rec' ? 'is-accepted' : ''}">
         <span class="auto-tag">Recommended appointment</span>
         <div class="auto-when">
           <strong>${longDate(ap.date)}</strong>
@@ -335,41 +398,71 @@
           <div><dt>Treatment</dt><dd>${esc(state.service.name)} · ${state.service.duration} min</dd></div>
         </dl>
         <div class="auto-btns">
-          ${a.accepted
-            ? `<span class="auto-ok">Accepted — continue below</span>
-               <button type="button" class="btn btn-ghost btn-sm" data-decline>Decline</button>`
-            : `<button type="button" class="btn btn-primary btn-sm" data-accept>Accept this time</button>
-               <button type="button" class="btn btn-ghost btn-sm" data-decline>Decline</button>`}
+          ${a.selected === 'rec'
+            ? `<span class="auto-ok">Selected — continue below</span>
+               <button type="button" class="btn btn-ghost btn-sm" data-decline>Clear</button>`
+            : `<button type="button" class="btn btn-primary btn-sm" data-accept>Accept this time</button>`}
         </div>
       </div>${alts}`;
 
-    box.querySelectorAll('[data-accept]').forEach((b) => b.addEventListener('click', () => {
-      const c = state.auto.appointment;
-      state.auto.accepted = true;
-      state.date = c.date;
-      state.time = c.time;
-      state.therapist = D.therapists.find((t) => t.id === c.therapist_id) || state.therapist;
-      state.anyTherapist = false;
-      renderAutoResult();
-      sync();
-    }));
-    box.querySelectorAll('[data-decline]').forEach((b) => b.addEventListener('click', () => {
-      state.auto.accepted = false;
-      state.date = null;
-      state.time = null;
-      renderAutoResult();
-      sync();
-    }));
-    box.querySelectorAll('[data-alt]').forEach((b) => b.addEventListener('click', () => {
-      const i = Number(b.dataset.alt);
-      state.auto.alternatives[i] = state.auto.appointment;
-      state.auto.appointment = a.alternatives[i];
-      state.auto.accepted = false;
-      state.date = null;
-      state.time = null;
-      renderAutoResult();
-      sync();
-    }));
+    box.querySelectorAll('[data-accept]').forEach((b) => b.addEventListener('click', () => selectAutoCandidate('rec')));
+    box.querySelectorAll('[data-decline]').forEach((b) => b.addEventListener('click', clearAutoSelection));
+    box.querySelectorAll('[data-alt]').forEach((b) => b.addEventListener('click', () => selectAutoCandidate(Number(b.dataset.alt))));
+  }
+
+  /* Pick ONE suggestion. Only the chosen card's "selected" state changes — no
+   * other card's date, time or therapist is ever touched. */
+  function selectAutoCandidate(which) {
+    const a = state.auto;
+    if (!a) return;
+    const c = which === 'rec' ? a.appointment : a.alternatives[which];
+    if (!c) return;
+    a.selected = which;
+    a.accepted = true;
+    applyAutoSelection(a);
+    renderAutoResult();
+    sync();
+  }
+
+  function clearAutoSelection() {
+    const a = state.auto;
+    if (!a) return;
+    a.selected = null;
+    a.accepted = false;
+    applyAutoSelection(a);
+    renderAutoResult();
+    sync();
+  }
+
+  /* ---------- "no more times" popup ---------- */
+  function showNoSchedulePopup() {
+    let dlg = $('autoNoneModal');
+    if (!dlg) {
+      dlg = document.createElement('div');
+      dlg.id = 'autoNoneModal';
+      dlg.className = 'modal';
+      dlg.hidden = true;
+      dlg.innerHTML = `
+        <div class="modal-backdrop" data-close-modal></div>
+        <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="autoNoneTitle">
+          <h3 id="autoNoneTitle" class="modal-title">No Available Schedule</h3>
+          <p class="modal-body">Sorry, there are no other available schedules for this therapist at the moment. Please try again later or choose another therapist.</p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-close-modal>Got it</button>
+          </div>
+        </div>`;
+      document.body.appendChild(dlg);
+      dlg.addEventListener('click', (e) => { if (e.target.closest('[data-close-modal]')) hideNoSchedulePopup(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dlg.hidden) hideNoSchedulePopup(); });
+    }
+    dlg.hidden = false;
+    const btn = dlg.querySelector('.modal-actions .btn');
+    if (btn) btn.focus();
+  }
+
+  function hideNoSchedulePopup() {
+    const dlg = $('autoNoneModal');
+    if (dlg) dlg.hidden = true;
   }
 
   /* ---------- step 5: review ---------- */
@@ -503,7 +596,7 @@
     const [y, m] = state.calMonth.split('-').map(Number);
     loadMonth(monthKey(new Date(y, m, 1)));
   });
-  $('autoRetry').addEventListener('click', () => runAutoSchedule());
+  $('autoRetry').addEventListener('click', () => runAutoSchedule(true));
   $('bookingForm').addEventListener('submit', (e) => {
     for (let i = 1; i <= 5; i++) { const err = stepError(i); if (err) { e.preventDefault(); go(i); showAlert(err); return; } }
     $('submitBtn').disabled = true;

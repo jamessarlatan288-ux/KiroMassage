@@ -329,10 +329,26 @@ function slot_is_available(int $therapistId, string $date, string $time, int $du
  * Returns:
  *   ['appointment'  => [date, time, end_time, therapist_id, therapist_name, duration] | null,
  *    'alternatives' => [ …same shape… ]]
+ *
+ * $exclude is a list of "date|H:i|therapist_id" keys already offered to the
+ * client (used by "Find another time" to return the NEXT set, never a repeat).
+ * Slots are also de-duplicated by date + time, so a candidate can never appear
+ * twice with the same day and hour.
  */
 function find_earliest_appointment(int $serviceId, int $therapistId, string $fromDate,
-                                   int $windowDays = 0, int $maxAlternatives = 6): array {
+                                   int $windowDays = 0, int $maxAlternatives = 6, array $exclude = []): array {
     $result = ['appointment' => null, 'alternatives' => []];
+
+    $excludeSet   = [];   // "date|H:i|therapist_id" already shown
+    $excludeSlots = [];   // "date|H:i" already shown, by any therapist
+    foreach ($exclude as $k) {
+        $k = (string)$k;
+        if ($k === '') continue;
+        $excludeSet[$k] = true;
+        $parts = explode('|', $k);
+        if (count($parts) >= 2) $excludeSlots[$parts[0] . '|' . $parts[1]] = true;
+    }
+    $takenSlots = [];   // "date|H:i" already picked in THIS run
 
     $today = date('Y-m-d');
     if (!valid_date($fromDate) || $fromDate < $today) $fromDate = $today;
@@ -364,10 +380,24 @@ function find_earliest_appointment(int $serviceId, int $therapistId, string $fro
         foreach ($therapists as $t) {
             $slots = get_available_slots((int)$t['therapist_id'], $date, $duration);
             if (!$slots) continue;
+            // Earliest slot this day for this therapist that the client has not
+            // already been shown — so "Find another time" advances through the
+            // day's free times instead of skipping the whole day.
+            $time = null;
+            foreach ($slots as $s) {
+                if (isset($excludeSlots[$date . '|' . $s])) continue;                                  // same date+time already offered
+                if (isset($excludeSet[$date . '|' . $s . '|' . (int)$t['therapist_id']])) continue;    // this therapist already offered
+                $time = $s; break;
+            }
+            if ($time === null) continue;
+            $slot = $date . '|' . $time;
+            // Never offer the same date + time twice in one set.
+            if (isset($takenSlots[$slot])) continue;
+            $takenSlots[$slot] = true;
             $day[] = [
                 'date'           => $date,
-                'time'           => $slots[0],
-                'end_time'       => date('H:i', strtotime("$date {$slots[0]}") + $duration * 60),
+                'time'           => $time,
+                'end_time'       => date('H:i', strtotime("$date $time") + $duration * 60),
                 'therapist_id'   => (int)$t['therapist_id'],
                 'therapist_name' => $t['full_name'],
                 'duration'       => $duration,
