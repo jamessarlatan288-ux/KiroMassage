@@ -328,6 +328,123 @@ function slot_is_available(int $therapistId, string $date, string $time, int $du
 }
 
 /* ============================================================
+ *  SESSION EXTENSIONS
+ * ============================================================ */
+
+/** Hard cap on a single extension request, in minutes (2 hours). */
+const MAX_EXTENSION_MINUTES = 120;
+
+/**
+ * Is a therapist genuinely free for a contiguous window starting at $startTime
+ * on $date that runs for $minutes?
+ *
+ * Where get_available_slots() offers fresh 30-minute start times, this checks
+ * one exact window — the shape an in-progress session needs. It therefore
+ * ignores the "minimum notice" rule (the client is already on the table) and
+ * the daily-session cap (the session already exists), and lets $excludeBookingId
+ * hide the booking being extended so it can't block itself.
+ * Honors: salon opening hours, the therapist's own hours, lunch + extra breaks,
+ * time off, blocked dates and every other active appointment (+ buffer).
+ */
+function therapist_free_for_window(int $therapistId, string $date, string $startTime,
+                                   int $minutes, ?string $excludeBookingId = null): bool {
+    if ($therapistId <= 0 || !valid_date($date) || $minutes <= 0) return false;
+    $pdo = get_db();
+    $dow = (int)date('w', strtotime($date));
+
+    if (date_is_blocked($date)) return false;
+    $bh = business_hours_for($date);
+    if (!$bh) return false;
+
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM therapist_time_off WHERE therapist_id = ? AND ? BETWEEN date_from AND date_to');
+    $stmt->execute([$therapistId, $date]);
+    if ((int)$stmt->fetchColumn() > 0) return false;
+
+    $stmt = $pdo->prepare('SELECT start_time, end_time, break_start, break_end FROM therapist_schedules WHERE therapist_id = ? AND day_of_week = ?');
+    $stmt->execute([$therapistId, $dow]);
+    $schedule = $stmt->fetch();
+    if (!$schedule) return false;
+
+    $start = strtotime("$date " . substr($startTime, 0, 5));
+    if ($start === false) return false;
+    $end = $start + $minutes * 60;
+
+    // Inside BOTH the therapist's hours and the salon's opening hours.
+    $dayStart = strtotime("$date " . max($schedule['start_time'], $bh['open'] . ':00'));
+    $dayEnd   = strtotime("$date " . min($schedule['end_time'],   $bh['close'] . ':00'));
+    if ($start < $dayStart || $end > $dayEnd) return false;
+
+    // Lunch break from the weekly schedule, plus any extra breaks that weekday.
+    $breaks = [];
+    if ($schedule['break_start'] && $schedule['break_end']) $breaks[] = [$schedule['break_start'], $schedule['break_end']];
+    foreach (therapist_breaks($therapistId, $dow) as $b) $breaks[] = [$b['start_time'], $b['end_time']];
+    foreach ($breaks as [$bs, $be]) {
+        if ($start < strtotime("$date $be") && $end > strtotime("$date $bs")) return false;
+    }
+
+    // Every other active appointment, plus the usual buffer between sessions.
+    $buffer = (int)get_rule('break_between_sessions_minutes', 15) * 60;
+    $sql = 'SELECT start_time, end_time FROM bookings WHERE therapist_id = ? AND booking_date = ? AND status IN (' . ACTIVE_STATUS_SQL . ')';
+    $params = [$therapistId, $date];
+    if ($excludeBookingId) { $sql .= ' AND booking_id <> ?'; $params[] = $excludeBookingId; }
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    foreach ($stmt->fetchAll() as $r) {
+        $bs = strtotime("$date {$r['start_time']}") - $buffer;
+        $be = strtotime("$date {$r['end_time']}") + $buffer;
+        if ($start < $be && $end > $bs) return false;
+    }
+    return true;
+}
+
+/**
+ * Curated alternatives: therapists who perform the booked treatment, are active,
+ * are not the originally assigned therapist, and are free for the whole window.
+ */
+function extension_alternatives(int $serviceId, int $originalTherapistId, string $date,
+                                string $startTime, int $minutes): array {
+    $stmt = get_db()->prepare("SELECT t.therapist_id, t.full_name, t.specialization
+                               FROM therapists t
+                               JOIN therapist_services ts ON ts.therapist_id = t.therapist_id
+                               WHERE ts.service_id = ? AND t.is_active = 1
+                               ORDER BY t.full_name");
+    $stmt->execute([$serviceId]);
+    $out = [];
+    foreach ($stmt->fetchAll() as $t) {
+        $id = (int)$t['therapist_id'];
+        if ($id === $originalTherapistId) continue;
+        if (!therapist_free_for_window($id, $date, $startTime, $minutes)) continue;
+        $out[] = ['id' => $id, 'name' => $t['full_name'], 'specialization' => $t['specialization']];
+    }
+    return $out;
+}
+
+/** Pro-rata price of extra minutes, based on the booking's own service rate. */
+function extension_charge(array $booking, int $minutes): float {
+    $duration = max(1, (int)($booking['duration_minutes'] ?? 60));
+    $rate     = (float)($booking['amount'] ?? $booking['price'] ?? 0);
+    return round($rate / $duration * $minutes, 2);
+}
+
+/** Extension rows for a booking, oldest first. Never throws. */
+function session_extensions_for(string $bookingId): array {
+    try {
+        $stmt = get_db()->prepare('SELECT * FROM session_extensions WHERE booking_id = ? ORDER BY extension_id');
+        $stmt->execute([$bookingId]);
+        return $stmt->fetchAll();
+    } catch (PDOException $e) { return []; }
+}
+
+/** Total approved extension minutes recorded for a booking. */
+function session_extension_total(string $bookingId): int {
+    $total = 0;
+    foreach (session_extensions_for($bookingId) as $r) {
+        if (($r['status'] ?? '') === 'approved') $total += (int)$r['requested_minutes'];
+    }
+    return $total;
+}
+
+/* ============================================================
  *  AUTOMATIC SCHEDULING
  * ============================================================ */
 
@@ -502,7 +619,7 @@ function icon(string $name, int $size = 18): string {
  *  database, so you don't have to import anything by hand.
  *  Runs once (tracked by the "schema_version" rule).
  * ============================================================ */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 function ensure_schema(): void {
     static $done = false;
@@ -641,6 +758,38 @@ function ensure_schema(): void {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         KEY idx_log_booking (booking_id, log_id)
     ) ENGINE=InnoDB");
+
+    /* ---- v8: session extensions -------------------------------- */
+
+    // Extra time added to a live session. One row per request, so the session
+    // record keeps a full audit trail (who asked, how long, which therapist,
+    // which alternatives were offered) for billing, reporting and compliance.
+    $pdo->exec("CREATE TABLE IF NOT EXISTS session_extensions (
+        extension_id          INT AUTO_INCREMENT PRIMARY KEY,
+        booking_id            VARCHAR(20) NOT NULL,
+        session_id            INT NULL,
+        requested_minutes     INT NOT NULL,
+        original_therapist_id INT NOT NULL,
+        assigned_therapist_id INT NOT NULL,
+        assigned_therapist_name VARCHAR(150) NULL,
+        requester             VARCHAR(120) NULL,
+        requester_role        ENUM('staff','client') NOT NULL DEFAULT 'staff',
+        alternatives          TEXT NULL,
+        charged_amount        DECIMAL(10,2) NULL,
+        status                ENUM('approved','rejected') NOT NULL DEFAULT 'approved',
+        note                  VARCHAR(255) NULL,
+        created_at            TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_ext_booking (booking_id),
+        KEY idx_ext_session (session_id),
+        FOREIGN KEY (booking_id) REFERENCES bookings(booking_id) ON DELETE CASCADE
+    ) ENGINE=InnoDB");
+
+    // Running total of approved extension minutes, kept on the session record.
+    $scols = $pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sessions'")->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array('extension_minutes', $scols, true)) {
+        $pdo->exec("ALTER TABLE sessions ADD COLUMN extension_minutes INT NOT NULL DEFAULT 0");
+    }
 
     business_hours(true);
     blocked_date_set(true);

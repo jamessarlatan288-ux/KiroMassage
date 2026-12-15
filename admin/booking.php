@@ -72,6 +72,21 @@ $stmt->execute([$b['service_id']]);
 $eligible = $stmt->fetchAll();
 
 $activity = booking_activity($id);
+$extensions = session_extensions_for($id);
+
+// Therapist names for the extension audit trail (recorded by id at the time).
+$extNames = [];
+if ($extensions) {
+    $ids = [];
+    foreach ($extensions as $x) { $ids[] = (int)$x['original_therapist_id']; $ids[] = (int)$x['assigned_therapist_id']; }
+    $ids = array_values(array_unique(array_filter($ids)));
+    if ($ids) {
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $stn = $pdo->prepare("SELECT therapist_id, full_name FROM therapists WHERE therapist_id IN ($in)");
+        $stn->execute($ids);
+        foreach ($stn->fetchAll() as $t) $extNames[(int)$t['therapist_id']] = $t['full_name'];
+    }
+}
 
 admin_header($b['client_name'], e($id) . ' · ' . e($b['service_name']) . ' · ' . e(fmt_date($b['booking_date'], 'D, M j')),
     '<a href="bookings.php?date=' . e($b['booking_date']) . '" class="btn btn-ghost">' . icon('back', 16) . ' Back to schedule</a>');
@@ -157,6 +172,36 @@ admin_header($b['client_name'], e($id) . ' · ' . e($b['service_name']) . ' · '
         <textarea name="notes" rows="3" placeholder="e.g. Prefers light pressure, avoid lower back"><?= e($b['notes']) ?></textarea>
         <button class="btn btn-ghost mt-s">Save notes</button>
       </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Session extensions</h2><span class="sub">Extra time added to this booking</span></div>
+      <?php if (!$extensions): ?>
+        <p class="sub">No extension was requested for this booking.</p>
+      <?php else: ?>
+        <ul class="activity-list">
+          <?php foreach ($extensions as $x):
+            $origId = (int)$x['original_therapist_id'];
+            $assId  = (int)$x['assigned_therapist_id'];
+            $origName = $extNames[$origId] ?? ('#' . $origId);
+            $alts = $x['alternatives'] ? json_decode($x['alternatives'], true) : [];
+            $altNames = is_array($alts) ? array_map(fn($a) => $a['name'] ?? '', $alts) : [];
+            $altNames = array_values(array_filter($altNames));
+          ?>
+            <li>
+              <span class="a-when"><?= e(date('M j, g:i A', strtotime($x['created_at']))) ?></span>
+              <span>
+                <strong>+<?= (int)$x['requested_minutes'] ?> min</strong> with <?= e($x['assigned_therapist_name'] ?: ('#' . $assId)) ?>
+                <?php if ($assId !== $origId): ?><span class="a-actor">(original: <?= e($origName) ?>)</span><?php endif; ?>
+                — <?= e(money($x['charged_amount'])) ?>
+                <span class="badge badge-<?= $x['status'] === 'approved' ? 'confirmed' : 'cancelled' ?>"><?= e(ucfirst($x['status'])) ?></span>
+                <?php if ($x['requester']): ?><span class="a-actor">by <?= e($x['requester']) ?> (<?= e($x['requester_role']) ?>)</span><?php endif; ?>
+                <?php if ($altNames): ?><span class="a-actor">Alternatives offered: <?= e(implode(', ', $altNames)) ?></span><?php endif; ?>
+              </span>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      <?php endif; ?>
     </section>
 
     <section class="card">
