@@ -27,68 +27,119 @@
   });
 })();
 
-// GCash receipt OCR preview — reads the chosen screenshot and shows what was found.
-// (Server-side OCR; the result is only a reading, never proof of payment.)
+// GCash receipt check — reads the chosen screenshot IN THE BROWSER (Tesseract.js)
+// and refuses anything that is not a GCash receipt BEFORE the form is submitted,
+// so an unrelated photo never reaches the staff/admin panel. This runs on every
+// device, including hosts (like InfinityFree) that cannot run Tesseract on the
+// server. The server still re-checks on submit wherever OCR is available.
 (function () {
-  var TAGS = { match: 'matches booking', mismatch: 'differs', unknown: 'couldn’t read' };
-  function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
-  function money(n) {
-    return (n == null) ? '—' : '₱' + Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  var CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+  var INVALID = 'Invalid Receipt Image! Please upload a clear screenshot or image of your GCash transaction receipt showing the payment amount and reference number.';
+  var UNCLEAR = 'We could not read the payment amount and reference number from that image. Please upload a clearer screenshot or image of your GCash transaction receipt.';
+
+  var loading = null;
+  function loadTesseract() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (!loading) {
+      loading = new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = CDN; s.async = true;
+        s.onload = function () { window.Tesseract ? resolve(window.Tesseract) : reject(new Error('Tesseract did not load')); };
+        s.onerror = function () { loading = null; reject(new Error('Could not load the receipt reader')); };
+        document.head.appendChild(s);
+      });
+    }
+    return loading;
   }
-  function note(msg) { return '<p class="ocr-note">' + msg + '</p>'; }
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+  function money(n) { return (n == null) ? '—' : '₱' + Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+  // Same wording rules as the server (shared/ocr.php): only genuine GCash receipts pass.
+  function looksLikeReceipt(text) {
+    return /(gcash|g-cash|express\s+send|send\s+money|sent\s+money|reference\s*(no|number|#)?|ref\.?\s*(no|#)|amount\s+sent|total\s+amount|you\s+sent|sent\s+to|pay\s+to|paid\s+to|recipient|mpin|transaction\s+(no|id|ref|date)|successful|completed|receipt)/i.test(text || '');
+  }
+  function parseRef(text) {
+    var m = text.match(/ref(?:erence)?\s*(?:no\.?|number|#|id)?\s*[:\-]?\s*((?:\d[\s\-]?){9,22})/i);
+    var ref = m ? m[1].replace(/\D/g, '') : '';
+    if (!ref) { var m2 = text.match(/(?:^|\D)((?:\d[ \-]?){11}\d)(?:\D|$)/); if (m2) ref = m2[1].replace(/\D/g, ''); }
+    return (ref.length >= 10 && ref.length <= 20) ? ref : '';
+  }
+  function parseAmount(text) {
+    var cands = [], m, re = /(?:₱|php|peso)\s*([0-9][0-9,]*(?:\.\d{1,2})?)/gi;
+    while ((m = re.exec(text))) { var n = parseFloat(m[1].replace(/,/g, '')); if (n > 0) cands.push(n); }
+    var ma = text.match(/amount[^\d]{0,15}([0-9][0-9,]*(?:\.\d{1,2})?)/i);
+    if (ma) cands.push(parseFloat(ma[1].replace(/,/g, '')));
+    return cands.length ? Math.max.apply(null, cands) : null;
+  }
+
+  // Block the form (and mark the field invalid) until the receipt passes.
+  function setBlocked(form, blocked, message) {
+    form.dataset.receiptBlocked = blocked ? '1' : '';
+    form.dataset.receiptMsg = message || '';
+    var btn = form.querySelector('button[type="submit"], button:not([type]), input[type="submit"]');
+    if (btn) btn.disabled = blocked;
+    var fi = form.querySelector('input[name="gcash_proof"]');
+    if (fi) fi.setCustomValidity(blocked ? (message || 'Please upload a valid GCash receipt.') : '');
+  }
+  function show(box, html) { if (box) { box.hidden = false; box.innerHTML = html; } }
 
   document.addEventListener('change', function (ev) {
     var input = ev.target;
     if (!input || input.tagName !== 'INPUT' || input.type !== 'file' || input.name !== 'gcash_proof') return;
     var form = input.closest('form');
-    var box = form && form.querySelector('[data-ocr-preview]');
-    if (!box) return;
+    if (!form) return;
+    var box = form.querySelector('[data-ocr-preview]');
     var file = input.files && input.files[0];
-    if (!file) { box.hidden = true; box.innerHTML = ''; return; }
 
-    box.hidden = false;
-    box.innerHTML = '<p class="ocr-loading">Reading your receipt…</p>';
+    input.setCustomValidity('');
+    if (!file) { setBlocked(form, false, ''); if (box) { box.hidden = true; box.innerHTML = ''; } return; }
 
-    var fd = new FormData();
-    fd.append('gcash_proof', file);
-    var csrf = form.querySelector('input[name="_csrf"]');
-    if (csrf) fd.append('_csrf', csrf.value);
-    var bid = form.querySelector('input[name="booking_id"]');
-    if (bid && bid.value) fd.append('booking_id', bid.value);
+    setBlocked(form, true, 'Checking the receipt…');
+    show(box, '<p class="ocr-loading">Reading your receipt… this can take a few seconds the first time.</p>');
 
-    fetch('api/ocr_receipt.php', { method: 'POST', body: fd, credentials: 'same-origin' })
-      .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
-      .then(function (d) {
-        if (!d.ok) {
-          box.innerHTML = note('We couldn’t read that screenshot automatically — no problem, you can type the reference number below or leave it blank.');
+    loadTesseract()
+      .then(function (T) { return T.recognize(file, 'eng'); })
+      .then(function (res) {
+        var text = (res && res.data && res.data.text) ? res.data.text : '';
+        var ref = parseRef(text), amount = parseAmount(text);
+
+        if (!looksLikeReceipt(text)) {                    // selfie / chat / random image
+          show(box, '<p class="ocr-warn">' + esc(INVALID) + '</p>');
+          setBlocked(form, true, INVALID);
           return;
         }
-        var rows = '';
-        if (d.checks && d.checks.length) {
-          d.checks.forEach(function (c) {
-            var tag = (c.status && c.status !== 'unknown') ? '<em class="ocr-tag ocr-' + esc(c.status) + '">' + TAGS[c.status] + '</em>' : '';
-            rows += '<li class="ocr-line"><span class="ocr-k">' + esc(c.label) + '</span><span class="ocr-v">' + esc(c.found) + '</span>' + tag + '</li>';
-          });
-        } else {
-          if (d.ref) rows += '<li class="ocr-line"><span class="ocr-k">Reference No.</span><span class="ocr-v">' + esc(d.ref) + '</span></li>';
-          if (d.amount != null) rows += '<li class="ocr-line"><span class="ocr-k">Amount</span><span class="ocr-v">' + money(d.amount) + '</span></li>';
-          if (d.date) rows += '<li class="ocr-line"><span class="ocr-k">Date</span><span class="ocr-v">' + esc(d.date) + '</span></li>';
-          if (d.time) rows += '<li class="ocr-line"><span class="ocr-k">Transaction time</span><span class="ocr-v">' + esc(d.time) + '</span></li>';
-          if (d.recipient) rows += '<li class="ocr-line"><span class="ocr-k">Recipient</span><span class="ocr-v">' + esc(d.recipient) + '</span></li>';
+        if (amount === null || ref === '') {              // receipt, but unreadable details
+          show(box, '<div class="ocr-verdict ov-review">' + esc(UNCLEAR) + '</div>');
+          setBlocked(form, true, UNCLEAR);
+          return;
         }
-        box.innerHTML =
-          '<div class="ocr-head"><strong>What we read from your receipt</strong>' +
-          '<span class="ocr-badge">' + (d.confidence >= 75 ? 'Read clearly' : 'Partly read') + '</span></div>' +
-          '<ul class="ocr-list">' + (rows || '<li class="ocr-line"><span class="ocr-v">Nothing clear found — enter the reference number below or leave it blank.</span></li>') + '</ul>' +
-          note('We still check every payment by hand — this reading is not confirmation of payment.');
-
+        show(box, '<div class="ocr-head"><strong>GCash receipt recognised</strong><span class="ocr-badge">Read clearly</span></div>' +
+          '<ul class="ocr-list">' +
+          '<li class="ocr-line"><span class="ocr-k">Amount</span><span class="ocr-v">' + money(amount) + '</span></li>' +
+          '<li class="ocr-line"><span class="ocr-k">Reference No.</span><span class="ocr-v">' + esc(ref) + '</span></li>' +
+          '</ul><p class="ocr-note">We still check every payment by hand — this reading is not confirmation of payment.</p>');
+        setBlocked(form, false, '');
         var refField = form.querySelector('input[name="gcash_ref"]');
-        if (refField && !refField.value && d.ref) refField.value = d.ref;
+        if (refField && !refField.value) refField.value = ref;   // only fill, never overwrite
       })
       .catch(function () {
-        box.innerHTML = note('We couldn’t read that screenshot — you can type the reference number below or leave it blank.');
+        // The reader itself could not run (e.g. offline). Don't lock the form —
+        // the server still validates wherever OCR is available.
+        show(box, '<p class="ocr-note">We could not check that image automatically right now. Please make sure it is a clear screenshot of your GCash receipt.</p>');
+        setBlocked(form, false, '');
       });
   });
+
+  // Belt-and-braces: never submit while the receipt is still flagged invalid.
+  document.addEventListener('submit', function (ev) {
+    var form = ev.target;
+    if (form && form.dataset && form.dataset.receiptBlocked === '1') {
+      ev.preventDefault();
+      var fi = form.querySelector('input[name="gcash_proof"]');
+      if (fi && fi.reportValidity) fi.reportValidity();
+    }
+  }, true);
 })();
 
 // Password visibility — every password field has its own eye toggle.

@@ -265,11 +265,9 @@ function gcash_panel(float $amount): string {
           <input type="text" name="gcash_ref" id="gcash_ref" inputmode="numeric" autocomplete="off" placeholder="Filled in from your screenshot">
         </div>
       </div>
-      <p class="hint">Tesseract may read the reference, amount, date/time and recipient. OCR can be wrong and never confirms payment; staff verify it manually.</p>
-      <?php if (ocr_enabled()): ?>
-        <?= ocr_style() ?>
-        <div class="ocr-preview" data-ocr-preview hidden aria-live="polite"></div>
-      <?php endif; ?>
+      <p class="hint">Your screenshot is checked automatically — an image that is not a clear GCash receipt is refused before it is submitted. Reading a receipt is never proof of payment; staff still verify every payment by hand.</p>
+      <?= ocr_style() ?>
+      <div class="ocr-preview" data-ocr-preview hidden aria-live="polite"></div>
     </div>
     <?php return ob_get_clean();
 }
