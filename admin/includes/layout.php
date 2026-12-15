@@ -41,7 +41,7 @@ function admin_header(string $title, string $subtitle = '', string $actionsHtml 
 <meta name="robots" content="noindex">
 <title><?= e($title) ?> · Kiro staff</title>
 <link rel="icon" type="image/png" href="assets/favicon.png">
-<link rel="stylesheet" href="assets/admin.css">
+<link rel="stylesheet" href="assets/admin.css?v=<?= (int)filemtime(__DIR__ . '/../assets/admin.css') ?>">
 </head>
 <body>
 <div class="shell">
@@ -93,7 +93,7 @@ function admin_footer(): void { ?>
     </div>
   </div>
 </div>
-<script src="assets/admin.js"></script>
+<script src="assets/admin.js?v=<?= (int)filemtime(__DIR__ . '/../assets/admin.js') ?>"></script>
 </body>
 </html>
 <?php }
