@@ -621,10 +621,23 @@ function icon(string $name, int $size = 18): string {
  * ============================================================ */
 const SCHEMA_VERSION = 8;
 
+/**
+ * Run the schema upgrade once, but never let it break a page. Shared hosts vary
+ * in collation/engine support, so a failed step is logged and the site carries
+ * on (the upgrade simply retries on the next request).
+ */
 function ensure_schema(): void {
     static $done = false;
     if ($done) return;
     $done = true;
+    try {
+        ensure_schema_upgrade();
+    } catch (Throwable $e) {
+        error_log('Kiro schema upgrade failed: ' . $e->getMessage());
+    }
+}
+
+function ensure_schema_upgrade(): void {
     $pdo = get_db();
     try {
         $v = (int)$pdo->query("SELECT rule_value FROM booking_rules WHERE rule_key = 'schema_version'")->fetchColumn();
@@ -780,8 +793,7 @@ function ensure_schema(): void {
         note                  VARCHAR(255) NULL,
         created_at            TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         KEY idx_ext_booking (booking_id),
-        KEY idx_ext_session (session_id),
-        FOREIGN KEY (booking_id) REFERENCES bookings(booking_id) ON DELETE CASCADE
+        KEY idx_ext_session (session_id)
     ) ENGINE=InnoDB");
 
     // Running total of approved extension minutes, kept on the session record.

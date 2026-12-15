@@ -38,8 +38,7 @@ CREATE TABLE IF NOT EXISTS session_extensions (
     note                  VARCHAR(255) NULL,
     created_at            TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     KEY idx_ext_booking (booking_id),
-    KEY idx_ext_session (session_id),
-    FOREIGN KEY (booking_id) REFERENCES bookings(booking_id) ON DELETE CASCADE
+    KEY idx_ext_session (session_id)
 ) ENGINE=InnoDB;
 
 -- ------------------------------------------------------------
