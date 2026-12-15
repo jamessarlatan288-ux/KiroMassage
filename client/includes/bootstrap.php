@@ -226,8 +226,13 @@ function gcash_panel(float $amount): string {
           </div>
         <?php elseif ($sim): ?>
           <div class="gcash-qr-wrap">
-            <img src="api/gcash_qr.php?amt=<?= e($amt) ?>" data-gcash-qr
-                 alt="Scan to open the GCash payment slip" class="gcash-qr">
+            <a class="gcash-qr-link" href="gcash_slip.php?amt=<?= e($amt) ?>" target="_blank" rel="noopener"
+               data-gcash-qr-link aria-label="Open the GCash payment slip in a new tab">
+              <img src="api/gcash_qr.php?amt=<?= e($amt) ?>" data-gcash-qr
+                   alt="Tap to open the GCash payment slip, or scan it with your phone" class="gcash-qr">
+              <span class="gcash-scan" data-gcash-scan hidden aria-hidden="true"><span class="gcash-scan-line"></span></span>
+            </a>
+            <span class="gcash-qr-tap">Tap the code to open the payment slip — or scan it with your phone</span>
             <a class="btn btn-ghost btn-sm gcash-download" href="api/gcash_qr.php?amt=<?= e($amt) ?>&amp;download=1" download="kiro-gcash-qr.svg">Download QR code</a>
           </div>
         <?php else: ?>

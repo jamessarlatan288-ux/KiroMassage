@@ -596,6 +596,25 @@ textarea { resize: vertical; }
 .gcash-account-label { color: var(--muted); font-size: .82rem; }
 .gcash-copy-status { color: var(--olive); font-size: .85rem; }
 .gcash-download { white-space: nowrap; }
+
+/* Tap the generated QR to open the payment slip (opens in a new tab) */
+.gcash-qr-link { position: relative; display: block; line-height: 0; border-radius: var(--r-sm); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.gcash-qr-link:focus-visible { outline: 3px solid #2f6bed; outline-offset: 3px; }
+.gcash-qr-link .gcash-qr { transition: box-shadow .2s ease, transform .2s ease; }
+.gcash-qr-link:hover .gcash-qr { box-shadow: 0 10px 24px rgba(47,107,237,.25); transform: translateY(-1px); }
+.gcash-qr-tap { text-align: center; font-size: .82rem; color: var(--muted); }
+
+/* Scanning + capturing animation, shown when the code is tapped */
+.gcash-scan { position: absolute; inset: 0; border-radius: var(--r-sm); overflow: hidden; pointer-events: none; background: rgba(15,23,42,.12); opacity: 0; transition: opacity .15s ease; }
+.gcash-qr-link.is-scanning .gcash-scan { opacity: 1; }
+.gcash-scan-line { position: absolute; left: 6%; right: 6%; height: 3px; border-radius: 2px; background: #2f6bed; box-shadow: 0 0 10px 2px rgba(47,107,237,.85), 0 0 26px 8px rgba(47,107,237,.35); animation: gcash-scan-sweep 1.15s ease-in-out infinite; }
+@keyframes gcash-scan-sweep { 0%, 100% { top: 6%; } 50% { top: calc(94% - 3px); } }
+.gcash-scan::after { content: ""; position: absolute; inset: 0; background: #fff; opacity: 0; }
+.gcash-qr-link.is-captured .gcash-scan::after { animation: gcash-capture-flash .4s ease-out forwards; }
+@keyframes gcash-capture-flash { 0% { opacity: 0; } 30% { opacity: .9; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .gcash-scan-line { animation: none; top: 50%; }
+}
 .gcash-qr-missing { display: grid; gap: 6px; padding: 14px; border: 1px dashed #8daeea; border-radius: var(--r-sm); background: #fff; color: var(--ink); }
 .gcash-qr-missing span { color: var(--muted); font-size: .88rem; }
 .gcash-body-no-qr { grid-template-columns: minmax(0, 1fr); }

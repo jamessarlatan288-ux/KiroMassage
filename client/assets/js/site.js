@@ -182,3 +182,49 @@ document.addEventListener('click', function (ev) {
   field.remove();
   done(copied);
 });
+
+// Tap the generated QR to open the GCash payment slip. The QR is already a plain
+// link (target="_blank"), so with no JS it still opens the slip in a new tab —
+// keeping the booking form. With JS, a short scan-then-capture animation plays
+// first, then the slip opens in a new tab, matching the "scan the code" feel.
+// Phone-camera scanning is unchanged: the QR payload is the same link.
+(function () {
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var busy = false;
+
+  document.addEventListener('click', function (ev) {
+    var link = ev.target && ev.target.closest ? ev.target.closest('[data-gcash-qr-link]') : null;
+    if (!link || busy) return;
+
+    // No animation wanted (or a middle/long click) — let the real link run.
+    if (reduce || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
+
+    var href = link.getAttribute('href');
+    if (!href) return;
+
+    ev.preventDefault();
+    busy = true;
+    var scan = link.querySelector('[data-gcash-scan]');
+    if (scan) scan.hidden = false;
+    link.classList.add('is-scanning');
+
+    window.setTimeout(function () {                       // sweep the code
+      link.classList.add('is-captured');                  // flash — "captured"
+      window.setTimeout(function () {
+        // Open the slip in a NEW tab so the booking form is kept. A scripted
+        // anchor click is a navigation (not a popup) and stays within the
+        // click's user activation, so it is not blocked.
+        var a = document.createElement('a');
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        link.classList.remove('is-scanning', 'is-captured');
+        if (scan) scan.hidden = true;
+        busy = false;
+      }, 300);
+    }, 820);
+  });
+})();

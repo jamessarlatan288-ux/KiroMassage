@@ -508,13 +508,15 @@
     $('sumPrice').textContent = state.service ? peso(state.service.price) : '—';
     document.querySelectorAll('.js-amount').forEach((el) => { el.textContent = state.service ? peso(state.service.price) : ''; });
 
-    // Keep the generated QR pointed at the chosen amount
+    // Keep the generated QR (and its tap-to-open link) pointed at the chosen amount
     const qr = document.querySelector('[data-gcash-qr]');
     if (qr && state.service) {
       const src = 'api/gcash_qr.php?amt=' + encodeURIComponent(state.service.price);
       qr.src = src;
       const dl = document.querySelector('a[download][href^="api/gcash_qr.php"]');
       if (dl) dl.href = src + '&download=1';
+      const tap = document.querySelector('[data-gcash-qr-link]');
+      if (tap) tap.href = 'gcash_slip.php?amt=' + encodeURIComponent(state.service.price);
     }
     const gc = payMethod() === 'gcash';
     if ($('gcashPanel')) $('gcashPanel').hidden = !gc;
