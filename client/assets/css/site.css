@@ -327,6 +327,23 @@ textarea { resize: vertical; }
 .hint { font-size: .84rem; color: var(--muted); margin: 6px 0 0; }
 @media (max-width: 600px) { .field-row { grid-template-columns: 1fr; gap: 0; } .panel { padding: 24px 20px; } }
 
+/* Password field with an independent show/hide eye toggle */
+.pass-wrap { position: relative; }
+.pass-wrap input { padding-right: 46px; }
+.pass-toggle {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--muted); cursor: pointer; line-height: 1;
+}
+.pass-toggle:hover { color: var(--olive-deep); background: rgba(74, 93, 58, .08); }
+.pass-toggle:focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; }
+.pass-toggle .icon { pointer-events: none; }
+.pass-toggle .pass-icon { display: inline-flex; }
+.pass-toggle .pass-icon-hide { display: none; }
+.pass-toggle[aria-pressed="true"] .pass-icon-show { display: none; }
+.pass-toggle[aria-pressed="true"] .pass-icon-hide { display: inline-flex; }
+
 .details { margin: 16px 0; display: grid; }
 .details > div { display: grid; grid-template-columns: 130px 1fr; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .details > div:last-child { border-bottom: 0; }

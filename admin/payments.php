@@ -30,10 +30,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'approve') {
-        $pdo->prepare("UPDATE bookings SET payment_status = 'paid', status = 'confirmed', paid_at = NOW() WHERE booking_id = ? AND payment_status = 'pending'")
-            ->execute([$id]);
-        log_booking_activity($id, 'payment', 'GCash — Approved');
-        flash("Payment for $id approved. The booking is now confirmed.");
+        // Server-side receipt protection: never approve a payment whose
+        // receipt is missing, unreadable, not a GCash receipt, duplicated or
+        // for the wrong amount. This runs independently of the buttons.
+        $booking = find_booking($id);
+        $gate = $booking ? ocr_receipt_gate($booking) : ['block' => true, 'label' => 'BOOKING NOT FOUND', 'message' => 'That booking no longer exists.'];
+        if ($gate['block']) {
+            flash("Cannot approve $id — {$gate['label']}. {$gate['message']}", 'error');
+        } else {
+            $pdo->prepare("UPDATE bookings SET payment_status = 'paid', status = 'confirmed', paid_at = NOW() WHERE booking_id = ? AND payment_status = 'pending'")
+                ->execute([$id]);
+            log_booking_activity($id, 'payment', 'GCash — Approved');
+            flash("Payment for $id approved. The booking is now confirmed.");
+        }
     } elseif ($action === 'reject') {
         $pdo->prepare("UPDATE bookings SET payment_status = 'rejected' WHERE booking_id = ? AND payment_status = 'pending'")
             ->execute([$id]);
@@ -571,6 +580,7 @@ echo ocr_style();
 <?php else: ?>
 <div class="stack">
   <?php foreach ($pending as $b): ?>
+    <?php $gate = ocr_receipt_gate($b); ?>
     <article class="card payment-check">
       <div class="payment-check-main">
         <div class="payment-info">
@@ -581,11 +591,15 @@ echo ocr_style();
           <dl class="dl dl-sm">
             <div><dt>Appointment</dt><dd><?= e(fmt_date($b['booking_date'], 'D, M j')) ?> at <?= e(fmt_time($b['start_time'])) ?></dd></div>
             <div><dt>Expected booking amount</dt><dd><strong><?= e(money($b['amount'])) ?></strong></dd></div>
-            <div><dt>Submitted amount (OCR)</dt><dd><?= $b['ocr_amount'] !== null ? e(money($b['ocr_amount'])) : 'Not read' ?></dd></div>
-            <div><dt>GCash reference (entered/OCR)</dt><dd class="tnum"><?= e(booking_payment_reference($b) ?: 'Not read') ?></dd></div>
+            <div><dt>Submitted amount (OCR)</dt><dd><?= $b['ocr_amount'] !== null ? e(money($b['ocr_amount'])) : 'Not readable' ?></dd></div>
+            <div><dt>GCash reference (entered/OCR)</dt><dd class="tnum"><?= e(booking_payment_reference($b) ?: 'Not readable') ?></dd></div>
             <div><dt>Payment submitted</dt><dd class="sub"><?= !empty($b['payment_submitted_at']) ? e(date('M j, g:i A', strtotime($b['payment_submitted_at']))) : 'Unavailable' ?></dd></div>
+            <div><dt>Receipt validation</dt><dd><span class="ocr-gate-tag"><?= e($gate['label']) ?></span></dd></div>
+            <div><dt>Amount comparison</dt><dd><?= e(ocr_amount_comparison($gate)) ?></dd></div>
+            <div><dt>OCR recognition</dt><dd><?= e(ocr_recognition_label($gate['ocr'])) ?></dd></div>
             <?php if (!empty($b['payment_submission_id'])): ?><div><dt>Submission ID</dt><dd class="tnum"><?= e($b['payment_submission_id']) ?></dd></div><?php endif; ?>
           </dl>
+          <?= ocr_gate_box($b) ?>
           <?php $auto = ocr_auto_check($b); ?>
           <div class="ocr-verdict ov-<?= e($auto['verdict']) ?>">
             <?= icon($auto['verdict'] === 'match' ? 'check' : ($auto['verdict'] === 'none' ? 'image' : 'search'), 18) ?>
@@ -601,7 +615,7 @@ echo ocr_style();
           <?= ocr_readout($b, 'admin') ?>
           <form method="POST" class="payment-actions">
             <?= csrf_field() ?><input type="hidden" name="booking_id" value="<?= e($b['booking_id']) ?>">
-            <button name="action" value="approve" class="btn btn-primary"><?= icon('check', 16) ?> Approve payment</button>
+            <button name="action" value="approve" class="btn btn-primary"<?= $gate['block'] ? ' disabled title="' . e($gate['label'] . ' — ' . $gate['message']) . '"' : '' ?>><?= icon('check', 16) ?> Approve payment</button>
             <button name="action" value="reject" class="btn btn-ghost" onclick="return confirm('Reject this payment? The client will be asked to re-submit or pay cash.')">Reject payment</button>
             <?php if ($b['payment_proof']): ?><a href="proof.php?id=<?= urlencode($b['booking_id']) ?>" target="_blank" rel="noopener" class="btn btn-ghost">View receipt</a><?php endif; ?>
             <a href="booking.php?id=<?= urlencode($b['booking_id']) ?>" class="btn btn-ghost">Details</a>

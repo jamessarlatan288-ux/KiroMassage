@@ -157,6 +157,11 @@ function review_card(array $r, bool $showTherapist = true): string {
  * Save a GCash payment (optional reference + required transaction receipt image).
  * The reference number is OPTIONAL — it is usually read from the screenshot by
  * OCR. Returns an error message, or null on success.
+ *
+ * When receipt reading (Tesseract OCR) is available, the image is inspected
+ * first: an upload that is not a recognisable GCash receipt is rejected with
+ * a clear message and nothing is recorded. When OCR is unavailable the image
+ * is accepted and staff verify it by hand, so the workflow never breaks.
  */
 function submit_gcash_payment(string $bookingId, string $ref, ?array $proofFile): ?string {
     $ref = clean_gcash_ref($ref);
@@ -172,18 +177,29 @@ function submit_gcash_payment(string $bookingId, string $ref, ?array $proofFile)
     try { $proof = save_uploaded_image($proofFile, PAYMENT_PROOF_DIR, $bookingId, 1200, 2000); }
     catch (RuntimeException $ex) { return 'Receipt image: ' . $ex->getMessage(); }
 
+    // Read the receipt so the client (and staff) can see what it says, and so
+    // images that are clearly not GCash receipts are rejected before the
+    // payment is recorded. OCR only reads the image — it never approves payment.
+    $ocr = null;
+    if (ocr_enabled()) {
+        try { $ocr = ocr_read_image(PAYMENT_PROOF_DIR . '/' . $proof); }
+        catch (Throwable $ex) { error_log('OCR failed for ' . $bookingId . ': ' . $ex->getMessage()); }
+        if ($ocr && ($reason = ocr_reject_reason($ocr))) {
+            @unlink(PAYMENT_PROOF_DIR . '/' . $proof);   // discard the invalid image
+            return $reason;
+        }
+    }
+
     $submissionId = bin2hex(random_bytes(16));
     get_db()->prepare("UPDATE bookings SET payment_method = 'gcash', payment_status = 'pending',
                        payment_ref = ?, payment_proof = ?, payment_submission_id = ?,
                        payment_submitted_at = NOW() WHERE booking_id = ?")
         ->execute([$ref ?: null, $proof, $submissionId, $bookingId]);
 
-    // Read the receipt so staff (and the client) can see what it says.
-    // OCR only reads the image — it never approves a payment. Any failure
-    // is swallowed so the booking still goes through unchanged.
-    if (ocr_enabled()) {
-        try { ocr_store_result($bookingId, ocr_read_image(PAYMENT_PROOF_DIR . '/' . $proof)); }
-        catch (Throwable $ex) { error_log('OCR failed for ' . $bookingId . ': ' . $ex->getMessage()); }
+    // Persist the reading. Any failure is swallowed so the booking still stands.
+    if ($ocr) {
+        try { ocr_store_result($bookingId, $ocr); }
+        catch (Throwable $ex) { error_log('OCR save failed for ' . $bookingId . ': ' . $ex->getMessage()); }
     }
     return null;
 }

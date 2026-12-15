@@ -383,6 +383,183 @@ function ocr_auto_check(array $booking): array {
 }
 
 /* ============================================================
+ *  Strict receipt validation
+ *  ------------------------------------------------------------------
+ *  These helpers decide whether an uploaded image is actually a GCash
+ *  transaction receipt, and whether it may be approved. They only read
+ *  the screenshot — they never prove that money was received.
+ *
+ *  When Tesseract is unavailable (for example on the live InfinityFree
+ *  host, where shell execution is disabled) OCR cannot run at all. In
+ *  that case a submission is treated as MANUAL REVIEW so the admin can
+ *  still verify and approve it by hand — the workflow is never locked.
+ * ============================================================ */
+
+/**
+ * Does the OCR text contain wording you only see on a payment receipt?
+ * Used to reject selfies, chat screenshots and random pictures.
+ */
+function ocr_looks_like_receipt(string $text): bool {
+    if (trim($text) === '') return false;
+    return (bool) preg_match(
+        '/(gcash|g-cash|express\s+send|send\s+money|sent\s+money|reference\s*(no|number|#)?|ref\.?\s*(no|#)|'
+        . 'amount\s+sent|total\s+amount|you\s+sent|sent\s+to|pay\s+to|paid\s+to|recipient|'
+        . 'mpin|transaction\s+(no|id|ref|date)|successful|completed|receipt)/i',
+        $text
+    );
+}
+
+/**
+ * Should this upload be rejected before the payment is recorded?
+ * Returns the message to show the client, or null to accept it.
+ * Only called when OCR actually ran (receipt reading is switched on).
+ */
+function ocr_reject_reason(array $ocr): ?string {
+    $text = (string)($ocr['text'] ?? '');
+    $amount = $ocr['amount'] ?? null;
+    $ref = (string)($ocr['ref'] ?? '');
+
+    // Not a payment receipt at all (selfie, scenery, chat, random image).
+    if (!ocr_looks_like_receipt($text)) {
+        return 'Invalid Receipt Image! Please upload a clear screenshot or image of your GCash transaction receipt showing the payment amount and reference number.';
+    }
+    // Receipt-looking, but the amount and/or reference could not be read.
+    if ($amount === null || $ref === '') {
+        return 'We could not read the payment amount and reference number from that image. Please upload a clearer screenshot or image of your GCash transaction receipt.';
+    }
+    return null;
+}
+
+/** Human label for the OCR reading quality. */
+function ocr_recognition_label(?array $ocr): string {
+    if (!$ocr) return 'Not read automatically';
+    return ['ok' => 'Read clearly', 'partial' => 'Partly read', 'failed' => 'Could not be read'][$ocr['status'] ?? 'failed'] ?? 'Read';
+}
+
+/** MATCHED / MISMATCH / not read — the amount comparison result. */
+function ocr_amount_comparison(array $gate): string {
+    if ($gate['submitted'] === null) return 'Not read from the receipt';
+    return abs((float)$gate['submitted'] - (float)$gate['expected']) < 0.01 ? 'MATCHED' : 'MISMATCH';
+}
+
+/**
+ * The single source of truth for whether a pending GCash payment may be
+ * approved. Built entirely from what is already saved on the booking
+ * (payment_proof + ocr_* columns), so the admin view and the server-side
+ * approval check always agree.
+ *
+ * @return array{status:string,block:bool,label:string,message:string,expected:float,submitted:?float,reference:string,ocr:?array}
+ *         status = none | invalid | duplicate | mismatch | review | valid
+ */
+function ocr_receipt_gate(array $booking): array {
+    $expected = (float)($booking['amount'] ?? $booking['price'] ?? 0);
+    $make = static fn(string $status, bool $block, string $label, string $message, $submitted, string $reference, ?array $ocr): array
+        => compact('status', 'block', 'label', 'message', 'submitted', 'reference', 'ocr') + ['expected' => $expected];
+
+    // No screenshot at all.
+    if (trim((string)($booking['payment_proof'] ?? '')) === '') {
+        return $make('none', true, 'NO RECEIPT SUBMITTED',
+            'No receipt image was uploaded. Ask the client to send their GCash receipt before approving.', null, '', null);
+    }
+
+    $ocr = ocr_from_booking($booking);
+    $entered = clean_gcash_ref((string)($booking['payment_ref'] ?? ''));
+
+    // Receipt reading is not available / never ran (e.g. no Tesseract on host).
+    if (!$ocr) {
+        return $make('review', false, 'MANUAL REVIEW',
+            'Automatic receipt reading is not available for this submission. Open the image and confirm the payment in GCash before approving.',
+            null, $entered, null);
+    }
+
+    $reference = $ocr['ref'] !== '' ? $ocr['ref'] : $entered;
+
+    // Unreadable image.
+    if ($ocr['status'] === 'failed' || trim((string)($ocr['text'] ?? '')) === '') {
+        return $make('invalid', true, 'INVALID RECEIPT',
+            'The uploaded image could not be read as a GCash receipt. Ask the client to upload a clear screenshot of their GCash transaction receipt.',
+            $ocr['amount'], $reference, $ocr);
+    }
+
+    // Duplicate reference number (entered or read from the receipt).
+    $dup = $reference !== '' ? ocr_ref_used_elsewhere($reference, (string)$booking['booking_id']) : null;
+    if ($dup) {
+        return $make('duplicate', true, 'DUPLICATE REFERENCE',
+            'Reference ' . $reference . ' is already recorded on booking ' . $dup . '. A duplicate reference cannot be approved as a new payment.',
+            $ocr['amount'], $reference, $ocr);
+    }
+
+    // Not a recognisable GCash receipt.
+    if (!ocr_looks_like_receipt((string)($ocr['text'] ?? ''))) {
+        return $make('invalid', true, 'INVALID RECEIPT',
+            'The uploaded image does not look like a GCash transaction receipt. Ask the client to upload a clear screenshot showing the payment amount and reference number.',
+            $ocr['amount'], $reference, $ocr);
+    }
+
+    // Required details missing.
+    if ($ocr['amount'] === null) {
+        return $make('invalid', true, 'INVALID RECEIPT',
+            'The payment amount could not be read from the receipt. Ask the client for a clearer image that shows the amount.',
+            null, $reference, $ocr);
+    }
+    if ($reference === '') {
+        return $make('invalid', true, 'INVALID RECEIPT',
+            'The GCash reference number could not be read from the receipt. Ask the client for a clearer image that shows the reference number.',
+            $ocr['amount'], '', $ocr);
+    }
+
+    // Amount must line up with the booking.
+    if (abs((float)$ocr['amount'] - $expected) >= 0.01) {
+        return $make('mismatch', true, 'AMOUNT MISMATCH',
+            'The receipt shows ' . ocr_money($ocr['amount']) . ' but the booking is ' . ocr_money($expected) . '. Approval is blocked until this is resolved.',
+            $ocr['amount'], $reference, $ocr);
+    }
+
+    // Readable and matching — but flag anything a human should still double-check.
+    $warn = [];
+    if ($entered !== '' && $ocr['ref'] !== '' && $entered !== $ocr['ref']) {
+        $warn[] = 'the reference typed by the client (' . $entered . ') differs from the receipt (' . $ocr['ref'] . ')';
+    }
+    $acctName = (string) get_rule('gcash_name', '');
+    if ($ocr['recipient'] !== '' && $acctName !== '' && !ocr_names_look_alike($ocr['recipient'], $acctName)) {
+        $warn[] = 'the recipient on the receipt (“' . $ocr['recipient'] . '”) does not match “' . $acctName . '”';
+    }
+    if (preg_match('/simulated|not an official gcash|test receipt/i', (string)($ocr['text'] ?? ''))) {
+        $warn[] = 'the image looks like a test slip generated by this website, not an official GCash receipt';
+    }
+    if ($warn) {
+        return $make('review', false, 'MANUAL REVIEW',
+            'The receipt is readable and the amount matches, but please check: ' . implode('; ', $warn) . '. Confirm in GCash before approving.',
+            $ocr['amount'], $reference, $ocr);
+    }
+
+    return $make('valid', false, 'VALID RECEIPT',
+        'Receipt recognised, amount matches the booking and the reference number was read. OCR is not proof of payment — confirm the transaction in GCash before approving.',
+        $ocr['amount'], $reference, $ocr);
+}
+
+/** The admin "Receipt validation" panel — status, amount comparison, OCR result. */
+function ocr_gate_box(array $booking): string {
+    $gate = ocr_receipt_gate($booking);
+    $tone = ['valid' => 'ok', 'review' => 'partial', 'none' => 'none'][$gate['status']] ?? 'failed';
+    $cmp  = ocr_amount_comparison($gate);
+    $ocrLabel = ocr_recognition_label($gate['ocr']);
+    ob_start(); ?>
+    <div class="ocr-gate og-<?= e($tone) ?>">
+      <div class="ocr-gate-head">
+        <span class="ocr-gate-tag"><?= e($gate['label']) ?></span>
+        <?php if ($gate['block']): ?><span class="ocr-gate-lock"><?= icon('shield', 15) ?> Approval blocked</span><?php endif; ?>
+      </div>
+      <p class="ocr-gate-msg"><?= e($gate['message']) ?></p>
+      <dl class="ocr-gate-meta">
+        <div><dt>Amount comparison</dt><dd class="<?= $cmp === 'MISMATCH' ? 'is-bad' : ($cmp === 'MATCHED' ? 'is-good' : '') ?>"><?= e($cmp) ?></dd></div>
+        <div><dt>OCR recognition</dt><dd><?= e($ocrLabel) ?></dd></div>
+      </dl>
+    </div>
+    <?php return ob_get_clean();
+}
+
+/* ============================================================
  *  Display — a small "what we read from the receipt" panel.
  *  $audience = 'client' (plain) or 'admin' (with all the checks).
  * ============================================================ */
@@ -457,5 +634,23 @@ function ocr_style(): string {
 .ov-match{background:#eef4e5;border-color:#cfe0b8;color:#3f5a25}
 .ov-review{background:#fdf3dd;border-color:#f0dcb0;color:#7a5520}
 .ov-none{background:#f4f2ec;border-color:#e3e0d8;color:#6a675e}
+.ocr-gate{margin-top:12px;border:1px solid var(--line,#e3e0d8);border-radius:10px;padding:12px 14px;background:#fbfbf8}
+.ocr-gate-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.ocr-gate-tag{font-size:.78rem;font-weight:700;letter-spacing:.02em;padding:3px 10px;border-radius:999px;background:#ececea;color:#5a5a55}
+.ocr-gate-lock{display:inline-flex;align-items:center;gap:5px;font-size:.76rem;font-weight:600;color:#7d2e1f}
+.ocr-gate-msg{margin:0;font-size:.86rem;line-height:1.45;color:var(--ink,#2a2a26)}
+.ocr-gate-meta{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;margin:10px 0 0}
+.ocr-gate-meta dt{font-size:.74rem;text-transform:uppercase;letter-spacing:.03em;color:var(--muted,#8a867c)}
+.ocr-gate-meta dd{margin:0;font-weight:600;font-size:.9rem}
+.ocr-gate-meta .is-good{color:#3f5a25}
+.ocr-gate-meta .is-bad{color:#7d2e1f}
+.og-ok{background:#eef4e5;border-color:#cfe0b8}
+.og-ok .ocr-gate-tag{background:#dfe9d2;color:#3f5a25}
+.og-partial{background:#fdf3dd;border-color:#f0dcb0}
+.og-partial .ocr-gate-tag{background:#f6e6c6;color:#7a5520}
+.og-failed{background:#fdf0ec;border-color:#eecabf}
+.og-failed .ocr-gate-tag{background:#f2d6cd;color:#7d2e1f}
+.og-none{background:#f4f2ec;border-color:#e3e0d8}
+@media (max-width:520px){.ocr-gate-meta{grid-template-columns:1fr}}
 </style>';
 }

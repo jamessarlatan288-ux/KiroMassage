@@ -91,6 +91,21 @@
   });
 })();
 
+// Password visibility — every password field has its own eye toggle.
+// Each toggle only affects the field it sits inside, and the button is
+// type="button" so clicking it never submits the form.
+document.addEventListener('click', function (ev) {
+  var btn = ev.target.closest ? ev.target.closest('[data-toggle-password]') : null;
+  if (!btn) return;
+  var wrap = btn.closest('.pass-wrap');
+  var input = wrap && wrap.querySelector('input');
+  if (!input) return;
+  var show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+  btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+});
+
 // Copy the configured GCash account number for manual account transfers.
 document.addEventListener('click', function (ev) {
   var button = ev.target.closest('.js-copy-gcash');

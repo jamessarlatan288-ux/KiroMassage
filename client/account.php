@@ -64,6 +64,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 $old = fn($k) => e($_POST[$k] ?? '');
 
+/**
+ * A password input with its own show/hide eye toggle. Each field toggles
+ * independently, keeps the existing input styling, and is fully keyboard
+ * accessible (button, not a link, so it never submits the form).
+ */
+$passwordField = function (string $id, string $name, string $label, string $auto, int $min = 0, bool $hint = false): void { ?>
+  <div class="field">
+    <label for="<?= e($id) ?>"><?= e($label) ?></label>
+    <div class="pass-wrap">
+      <input type="password" name="<?= e($name) ?>" id="<?= e($id) ?>" autocomplete="<?= e($auto) ?>"<?= $min ? ' minlength="' . $min . '"' : '' ?> required>
+      <button type="button" class="pass-toggle" data-toggle-password aria-label="Show password" aria-pressed="false" aria-controls="<?= e($id) ?>">
+        <span class="pass-icon pass-icon-show"><?= icon('eye', 18) ?></span>
+        <span class="pass-icon pass-icon-hide"><?= icon('eye-off', 18) ?></span>
+      </button>
+    </div>
+    <?php if ($hint): ?><p class="hint">At least 8 characters.</p><?php endif; ?>
+  </div>
+<?php };
+
 include __DIR__ . '/includes/header.php';
 ?>
 <section class="section">
@@ -91,7 +110,7 @@ include __DIR__ . '/includes/header.php';
           <input type="hidden" name="next" value="<?= e($next) ?>">
           <?php if ($errors['login']): ?><div class="alert alert-error" role="alert"><?= e($errors['login']) ?></div><?php endif; ?>
           <div class="field"><label for="l_email">Email</label><input type="email" name="email" id="l_email" autocomplete="email" required value="<?= $old('email') ?>"></div>
-          <div class="field"><label for="l_pass">Password</label><input type="password" name="password" id="l_pass" autocomplete="current-password" required></div>
+          <?php $passwordField('l_pass', 'password', 'Password', 'current-password'); ?>
           <button class="btn btn-primary btn-block">Log in</button>
           <p class="small muted center mt-m">Forgot your password? Call <?= e(BUSINESS_PHONE) ?> and we’ll reset it.</p>
         </form>
@@ -107,8 +126,8 @@ include __DIR__ . '/includes/header.php';
             <div class="field"><label for="s_email">Email</label><input type="email" name="email" id="s_email" autocomplete="email" required value="<?= $old('email') ?>"></div>
           </div>
           <div class="field-row">
-            <div class="field"><label for="s_pass">Password</label><input type="password" name="password" id="s_pass" autocomplete="new-password" minlength="8" required><p class="hint">At least 8 characters.</p></div>
-            <div class="field"><label for="s_pass2">Repeat password</label><input type="password" name="confirm_password" id="s_pass2" autocomplete="new-password" minlength="8" required></div>
+            <?php $passwordField('s_pass', 'password', 'Password', 'new-password', 8, true); ?>
+            <?php $passwordField('s_pass2', 'confirm_password', 'Repeat password', 'new-password', 8); ?>
           </div>
           <button class="btn btn-primary btn-block">Create account</button>
         </form>
