@@ -12,10 +12,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $msg   = trim($_POST['message'] ?? '');
     if ($name === '' || $msg === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $error = 'Add your name, a valid email and a message.';
+    } elseif ($phone !== '' && !valid_mobile($phone)) {
+        $error = MOBILE_ERROR;
     } else {
         // Saved for the team — it appears in Admin → Messages
         get_db()->prepare('INSERT INTO contact_messages (name, email, phone, message) VALUES (?, ?, ?, ?)')
-            ->execute([$name, $email, $phone ?: null, mb_substr($msg, 0, 4000)]);
+            ->execute([$name, $email, $phone !== '' ? mobile_digits($phone) : null, mb_substr($msg, 0, 4000)]);
         flash('Message sent. We usually reply within one working day.');
         redirect('contact.php');
     }
@@ -52,7 +54,7 @@ include __DIR__ . '/includes/header.php';
       <div class="field"><label for="c_name">Name</label><input type="text" name="name" id="c_name" required autocomplete="name" value="<?= $old('name', $me['full_name'] ?? '') ?>"></div>
       <div class="field-row">
         <div class="field"><label for="c_email">Email</label><input type="email" name="email" id="c_email" required autocomplete="email" value="<?= $old('email', $me['email'] ?? '') ?>"></div>
-        <div class="field"><label for="c_phone">Mobile <span class="optional">optional</span></label><input type="tel" name="phone" id="c_phone" autocomplete="tel" value="<?= $old('phone', $me['phone'] ?? '') ?>"></div>
+        <div class="field"><label for="c_phone">Mobile <span class="optional">optional</span></label><input type="tel" name="phone" id="c_phone" autocomplete="tel" inputmode="numeric" value="<?= $old('phone', $me['phone'] ?? '') ?>"></div>
       </div>
       <div class="field"><label for="c_msg">Message</label><textarea name="message" id="c_msg" rows="5" required><?= $old('message') ?></textarea></div>
       <button class="btn btn-primary btn-block">Send message</button>

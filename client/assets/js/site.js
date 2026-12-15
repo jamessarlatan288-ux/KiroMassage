@@ -228,3 +228,61 @@ document.addEventListener('click', function (ev) {
     }, 820);
   });
 })();
+
+// Mobile number rule — exactly 11 digits, everywhere a phone can be entered.
+// Strips spaces, letters, +, -, etc., checks the digit count in real time and on
+// submit, and shows one clear message. The server re-checks on POST, so the rule
+// still holds with JavaScript switched off.
+(function () {
+  var MSG = 'Enter a mobile number with exactly 11 digits — numbers only.';
+  var digits = function (v) { return String(v || '').replace(/\D/g, ''); };
+
+  function errorEl(input) {
+    var box = input.parentNode || input;
+    var el = box.querySelector('.field-error');
+    if (!el) {
+      el = document.createElement('p');
+      el.className = 'field-error';
+      el.setAttribute('role', 'alert');
+      el.hidden = true;
+      box.appendChild(el);
+    }
+    return el;
+  }
+
+  function check(input) {
+    var el = errorEl(input);
+    if (input.value.trim() === '') {            // empty: leave it to the "required" rule
+      input.setCustomValidity('');
+      input.classList.remove('has-error');
+      el.hidden = true; el.textContent = '';
+      return !input.required;
+    }
+    var ok = digits(input.value).length === 11;
+    input.setCustomValidity(ok ? '' : MSG);
+    input.classList.toggle('has-error', !ok);
+    el.textContent = ok ? '' : MSG;
+    el.hidden = ok;
+    return ok;
+  }
+
+  function fieldsIn(scope) {
+    return scope.querySelectorAll('input[type="tel"][name="phone"], input[data-mobile]');
+  }
+
+  fieldsIn(document).forEach(function (input) {
+    input.setAttribute('inputmode', 'numeric');
+    input.addEventListener('input', function () { check(input); });
+    input.addEventListener('blur', function () { check(input); });
+  });
+
+  document.querySelectorAll('form').forEach(function (form) {
+    var fields = fieldsIn(form);
+    if (!fields.length) return;
+    form.addEventListener('submit', function (ev) {
+      var bad = null;
+      fields.forEach(function (input) { if (!check(input) && !bad) bad = input; });
+      if (bad) { ev.preventDefault(); bad.focus(); }
+    });
+  });
+})();

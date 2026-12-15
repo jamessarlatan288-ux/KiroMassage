@@ -149,7 +149,7 @@ include __DIR__ . '/includes/header.php';
         <div class="field-row">
           <div class="field">
             <label for="phone">Mobile number</label>
-            <input type="tel" name="phone" id="phone" autocomplete="tel" placeholder="09XX XXX XXXX" required value="<?= $val('phone', $me['phone'] ?? '') ?>">
+            <input type="tel" name="phone" id="phone" autocomplete="tel" inputmode="numeric" placeholder="09XX XXX XXXX" required value="<?= $val('phone', $me['phone'] ?? '') ?>">
           </div>
           <div class="field">
             <label for="email">Email <span class="optional">optional</span></label>

@@ -325,6 +325,9 @@ input, select, textarea {
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--olive); background: #fff; box-shadow: 0 0 0 3px rgba(74, 93, 58, .15); }
 textarea { resize: vertical; }
 .hint { font-size: .84rem; color: var(--muted); margin: 6px 0 0; }
+.field-error { font-size: .84rem; color: var(--danger); margin: 6px 0 0; font-weight: 600; }
+input.has-error { border-color: var(--danger); background: #fff; }
+input.has-error:focus { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(164, 65, 47, .15); }
 @media (max-width: 600px) { .field-row { grid-template-columns: 1fr; gap: 0; } .panel { padding: 24px 20px; } }
 
 /* Password field with an independent show/hide eye toggle */

@@ -32,12 +32,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pass  = $_POST['password'] ?? '';
         $list = [];
         if ($name === '')                                 $list[] = 'Enter your full name.';
-        if (strlen(preg_replace('/\D/', '', $phone)) < 7) $list[] = 'Enter a mobile number.';
+        if (!valid_mobile($phone))                        $list[] = MOBILE_ERROR;
         if (!filter_var($email, FILTER_VALIDATE_EMAIL))   $list[] = 'Enter a valid email address.';
         if (strlen($pass) < 8)                            $list[] = 'Use a password of at least 8 characters.';
         if ($pass !== ($_POST['confirm_password'] ?? '')) $list[] = 'The two passwords don’t match.';
 
         if (!$list) {
+            $phone = mobile_digits($phone); // store digits only so lookups match
             $stmt = $pdo->prepare('SELECT client_id, password_hash FROM clients WHERE email = ?');
             $stmt->execute([$email]);
             $existing = $stmt->fetch();
@@ -122,7 +123,7 @@ include __DIR__ . '/includes/header.php';
           <?php if ($errors['signup']): ?><div class="alert alert-error" role="alert"><?= e($errors['signup']) ?></div><?php endif; ?>
           <div class="field"><label for="s_name">Full name</label><input type="text" name="full_name" id="s_name" autocomplete="name" required value="<?= $old('full_name') ?>"></div>
           <div class="field-row">
-            <div class="field"><label for="s_phone">Mobile number</label><input type="tel" name="phone" id="s_phone" autocomplete="tel" required value="<?= $old('phone') ?>"></div>
+            <div class="field"><label for="s_phone">Mobile number</label><input type="tel" name="phone" id="s_phone" autocomplete="tel" inputmode="numeric" required value="<?= $old('phone') ?>"></div>
             <div class="field"><label for="s_email">Email</label><input type="email" name="email" id="s_email" autocomplete="email" required value="<?= $old('email') ?>"></div>
           </div>
           <div class="field-row">

@@ -158,6 +158,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--o
 input:disabled { background: var(--bg); color: #a1a89c; }
 form > .btn, form > button { margin-top: 14px; }
 .hint { font-size: .8rem; color: var(--muted); margin: 4px 0 0; }
+.field-error { font-size: .8rem; color: var(--red); margin: 4px 0 0; font-weight: 600; }
+input.has-error { border-color: var(--red); }
+input.has-error:focus { border-color: var(--red); box-shadow: 0 0 0 3px rgba(164, 65, 47, .15); }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .form-grid-3 { grid-template-columns: repeat(3, 1fr); }
 .form-grid-4 { grid-template-columns: repeat(4, 1fr); }

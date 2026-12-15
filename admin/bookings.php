@@ -67,11 +67,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $svcRow = $stmt->fetch();
         $duration = (int)($svcRow['duration_minutes'] ?? 0);
 
-        if (!$duration || !$therapistId || !valid_date($date) || !valid_time($time) || $name === '' || $phone === '') {
+        if (!$duration || !$therapistId || !valid_date($date) || !valid_time($time) || $name === '') {
             flash('Fill in every field to add a walk-in.', 'error');
+        } elseif (!valid_mobile($phone)) {
+            flash(MOBILE_ERROR, 'error');
         } elseif (!slot_is_available($therapistId, $date, $time, $duration, null, true)) {
             flash('That therapist isn’t free at ' . fmt_time($time) . '. Pick one of the listed times.', 'error');
         } else {
+            $phone = mobile_digits($phone); // store digits only so lookups match
             $stmt = $pdo->prepare('SELECT client_id FROM clients WHERE phone = ? LIMIT 1');
             $stmt->execute([$phone]);
             $clientId = (int)$stmt->fetchColumn();
@@ -464,7 +467,7 @@ admin_header('Schedule', e($titleDate) . ($view === 'day' && $isToday ? ' · Tod
     <div class="dialog-head"><h2>Add a walk-in</h2><button type="button" class="btn btn-icon" data-close aria-label="Close"><?= icon('x') ?></button></div>
     <div class="form-grid">
       <div><label for="w_name">Client name</label><input type="text" name="full_name" id="w_name" required></div>
-      <div><label for="w_phone">Mobile number</label><input type="tel" name="phone" id="w_phone" required><p class="hint">Returning clients are matched by number.</p></div>
+      <div><label for="w_phone">Mobile number</label><input type="tel" name="phone" id="w_phone" inputmode="numeric" required><p class="hint">Exactly 11 digits. Returning clients are matched by number.</p></div>
       <div><label for="w_service">Treatment</label>
         <select name="service_id" id="w_service" required>
           <?php foreach ($services as $s): ?><option value="<?= $s['service_id'] ?>"><?= e($s['name']) ?> (<?= (int)$s['duration_minutes'] ?> min)</option><?php endforeach; ?>

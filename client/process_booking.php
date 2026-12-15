@@ -33,8 +33,12 @@ function back_to_wizard(array $in, string $error): void {
 
 if (!$in['service_id'] || !$in['therapist_id'])                         back_to_wizard($in, 'Choose a treatment and a therapist.');
 if (!valid_date($in['booking_date']) || !valid_time($in['start_time'])) back_to_wizard($in, 'Pick a date and time.');
-if ($in['full_name'] === '' || strlen(preg_replace('/\D/', '', $in['phone'])) < 7) back_to_wizard($in, 'Enter your name and a mobile number.');
+if ($in['full_name'] === '')            back_to_wizard($in, 'Enter your name.');
+if (!valid_mobile($in['phone']))        back_to_wizard($in, MOBILE_ERROR);
 if ($in['email'] !== '' && !filter_var($in['email'], FILTER_VALIDATE_EMAIL)) back_to_wizard($in, 'That email address doesn’t look right.');
+
+// Store just the digits so the same number always matches later lookups.
+$in['phone'] = mobile_digits($in['phone']);
 
 // The reference number is optional — it is usually read from the screenshot.
 // Only validate it when the client actually typed one.

@@ -544,7 +544,7 @@
     if (n === 4) {
       if (!$('full_name').value.trim()) return 'Enter your full name.';
       const phone = $('phone').value.replace(/\D/g, '');
-      if (phone.length < 7) return 'Enter a mobile number we can reach you on.';
+      if (phone.length !== 11) return 'Enter a mobile number with exactly 11 digits — numbers only.';
       const email = $('email').value.trim();
       if (email && !/^\S+@\S+\.\S+$/.test(email)) return 'That email address doesn’t look right.';
     }

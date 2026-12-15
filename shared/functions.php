@@ -110,6 +110,20 @@ function valid_time(string $t): bool {
     return (bool)preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/', $t);
 }
 
+/** Mobile numbers must be exactly this many digits once anything else is stripped. */
+const MOBILE_DIGITS = 11;
+/** The one message shown everywhere a mobile number is rejected. */
+const MOBILE_ERROR = 'Enter a mobile number with exactly 11 digits — numbers only.';
+
+/** Keep just the digits of whatever the visitor typed (drops spaces, +, -, letters…). */
+function mobile_digits(?string $phone): string {
+    return preg_replace('/\D/', '', (string)$phone);
+}
+/** True when the number has exactly 11 digits after stripping every non-digit. */
+function valid_mobile(?string $phone): bool {
+    return strlen(mobile_digits($phone)) === MOBILE_DIGITS;
+}
+
 /* ============================================================
  *  Booking rules (admin-editable in Admin → Settings)
  * ============================================================ */

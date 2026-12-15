@@ -134,3 +134,58 @@
     tick(); setInterval(tick, 30000);
   }
 })();
+
+// Mobile number rule — exactly 11 digits, everywhere staff can enter a number.
+// Strips spaces, letters, +, -, etc., checks the digit count in real time and on
+// submit, and shows one clear message. The server re-checks on POST.
+(function () {
+  const MSG = 'Enter a mobile number with exactly 11 digits — numbers only.';
+  const digits = (v) => String(v || '').replace(/\D/g, '');
+
+  const errorEl = (input) => {
+    const box = input.parentNode || input;
+    let el = box.querySelector('.field-error');
+    if (!el) {
+      el = document.createElement('p');
+      el.className = 'field-error';
+      el.setAttribute('role', 'alert');
+      el.hidden = true;
+      box.appendChild(el);
+    }
+    return el;
+  };
+
+  const check = (input) => {
+    const el = errorEl(input);
+    if (input.value.trim() === '') {          // empty: leave it to the "required" rule
+      input.setCustomValidity('');
+      input.classList.remove('has-error');
+      el.hidden = true; el.textContent = '';
+      return !input.required;
+    }
+    const ok = digits(input.value).length === 11;
+    input.setCustomValidity(ok ? '' : MSG);
+    input.classList.toggle('has-error', !ok);
+    el.textContent = ok ? '' : MSG;
+    el.hidden = ok;
+    return ok;
+  };
+
+  const fieldsIn = (scope) => scope.querySelectorAll('input[type="tel"][name="phone"], input[data-mobile]');
+
+  fieldsIn(document).forEach((input) => {
+    input.setAttribute('inputmode', 'numeric');
+    input.addEventListener('input', () => check(input));
+    input.addEventListener('blur', () => check(input));
+  });
+
+  document.querySelectorAll('form').forEach((form) => {
+    const fields = fieldsIn(form);
+    if (!fields.length) return;
+    form.addEventListener('submit', (ev) => {
+      let bad = null;
+      fields.forEach((input) => { if (!check(input) && !bad) bad = input; });
+      if (bad) { ev.preventDefault(); bad.focus(); }
+    });
+  });
+})();
