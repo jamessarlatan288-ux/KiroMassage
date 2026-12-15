@@ -33,9 +33,12 @@ DirectoryIndex index.php
 </IfModule>
 
 # --- Force HTTPS -------------------------------------------------------------
-#  Enabled: the free subdomain is covered by InfinityFree's system-wide cert.
-<IfModule mod_rewrite.c>
-  RewriteEngine On
-  RewriteCond %{HTTPS} !=on
-  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
-</IfModule>
+#  Leave this COMMENTED OUT until the SSL certificate shows as ACTIVE in the
+#  InfinityFree control panel. Turning it on too early makes the site
+#  unreachable (ERR_CONNECTION_REFUSED). When SSL is active, remove the "#".
+#
+# <IfModule mod_rewrite.c>
+#   RewriteEngine On
+#   RewriteCond %{HTTPS} !=on
+#   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+# </IfModule>
