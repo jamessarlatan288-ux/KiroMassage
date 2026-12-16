@@ -202,7 +202,6 @@
                  ${info ? '' : 'disabled'} data-date="${ymd}"
                  title="${info ? info.n + ' free time' + (info.n === 1 ? '' : 's') + ', from ' + fmtTime(info.first) : 'No free times'}">
                  <span class="cal-day">${d}</span>
-                 ${info ? `<span class="cal-first">${fmtTime(info.first)}</span>` : ''}
                </button>`;
     }
     grid.innerHTML = html;
