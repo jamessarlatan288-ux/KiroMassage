@@ -10,7 +10,8 @@ $in = [
     'therapist_id' => (int)($_POST['therapist_id'] ?? 0),
     'booking_date' => trim($_POST['booking_date'] ?? ''),
     'start_time'   => trim($_POST['start_time'] ?? ''),
-    'full_name'    => trim($_POST['full_name'] ?? ''),
+    'first_name'   => trim($_POST['first_name'] ?? ''),
+    'last_name'    => trim($_POST['last_name'] ?? ''),
     'phone'        => trim($_POST['phone'] ?? ''),
     'email'        => trim($_POST['email'] ?? ''),
     'notes'        => trim($_POST['notes'] ?? ''),
@@ -33,8 +34,12 @@ function back_to_wizard(array $in, string $error): void {
 
 if (!$in['service_id'] || !$in['therapist_id'])                         back_to_wizard($in, 'Choose a treatment and a therapist.');
 if (!valid_date($in['booking_date']) || !valid_time($in['start_time'])) back_to_wizard($in, 'Pick a date and time.');
-if ($in['full_name'] === '')            back_to_wizard($in, 'Enter your name.');
-if (!valid_mobile($in['phone']))        back_to_wizard($in, MOBILE_ERROR);
+if ($in['first_name'] === '')            back_to_wizard($in, 'Enter your first name.');
+if ($in['last_name'] === '')             back_to_wizard($in, 'Enter your last name.');
+// The two name fields are stored together as the client's full name.
+$in['full_name'] = trim($in['first_name'] . ' ' . $in['last_name']);
+// Mobile numbers must be digits only — letters, symbols and spaces are rejected.
+if (!preg_match('/^\d{11}$/', $in['phone']))  back_to_wizard($in, MOBILE_ERROR);
 if ($in['email'] !== '' && !filter_var($in['email'], FILTER_VALIDATE_EMAIL)) back_to_wizard($in, 'That email address doesn’t look right.');
 
 // Store just the digits so the same number always matches later lookups.

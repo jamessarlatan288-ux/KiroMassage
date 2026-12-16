@@ -229,13 +229,17 @@ document.addEventListener('click', function (ev) {
   });
 })();
 
-// Mobile number rule — exactly 11 digits, everywhere a phone can be entered.
-// Strips spaces, letters, +, -, etc., checks the digit count in real time and on
-// submit, and shows one clear message. The server re-checks on POST, so the rule
-// still holds with JavaScript switched off.
+// Mobile number rule — exactly 11 digits, numbers only, everywhere a phone can
+// be entered. As the visitor types, every non-digit (letters, symbols, spaces,
+// +, -) is blocked and the value is never allowed past 11 digits, with a clear
+// message explaining what was refused. The full "exactly 11 digits" rule is
+// re-checked in real time and on submit. The server re-checks on POST, so the
+// rule still holds with JavaScript switched off.
 (function () {
+  var MAX = 11;
   var MSG = 'Enter a mobile number with exactly 11 digits — numbers only.';
-  var digits = function (v) { return String(v || '').replace(/\D/g, ''); };
+  var MSG_NUMBERS = 'Numbers only — letters and symbols are not allowed in a mobile number.';
+  var MSG_LENGTH = 'A mobile number is exactly 11 digits — no more can be added.';
 
   function errorEl(input) {
     var box = input.parentNode || input;
@@ -250,21 +254,40 @@ document.addEventListener('click', function (ev) {
     return el;
   }
 
-  function check(input) {
+  function setError(input, msg) {
     var el = errorEl(input);
-    if (input.value.trim() === '') {            // empty: leave it to the "required" rule
-      input.setCustomValidity('');
-      input.classList.remove('has-error');
-      el.hidden = true; el.textContent = '';
+    input.setCustomValidity(msg || '');
+    input.classList.toggle('has-error', !!msg);
+    el.textContent = msg || '';
+    el.hidden = !msg;
+  }
+
+  // Real-time filter: drop every non-digit and never let the value pass 11 digits.
+  function sanitize(input) {
+    var raw = input.value;
+    var hadNonDigit = /\D/.test(raw);
+    var digits = raw.replace(/\D/g, '');
+    var overLength = digits.length > MAX;
+    if (overLength) digits = digits.slice(0, MAX);
+    if (digits !== raw) input.value = digits;
+
+    if (hadNonDigit) { setError(input, MSG_NUMBERS); return false; }
+    if (overLength) { setError(input, MSG_LENGTH); return false; }
+    return true;
+  }
+
+  // The full rule, used on blur and on submit.
+  function check(input) {
+    if (input.value === '') {                   // empty: leave it to the "required" rule
+      setError(input, '');
       return !input.required;
     }
-    var ok = digits(input.value).length === 11;
-    input.setCustomValidity(ok ? '' : MSG);
-    input.classList.toggle('has-error', !ok);
-    el.textContent = ok ? '' : MSG;
-    el.hidden = ok;
+    var ok = /^\d{11}$/.test(input.value);
+    setError(input, ok ? '' : MSG);
     return ok;
   }
+
+  function onInput(input) { if (sanitize(input)) check(input); }
 
   function fieldsIn(scope) {
     return scope.querySelectorAll('input[type="tel"][name="phone"], input[data-mobile]');
@@ -272,7 +295,17 @@ document.addEventListener('click', function (ev) {
 
   fieldsIn(document).forEach(function (input) {
     input.setAttribute('inputmode', 'numeric');
-    input.addEventListener('input', function () { check(input); });
+    input.setAttribute('maxlength', String(MAX));
+    input.addEventListener('input', function () { onInput(input); });
+    input.addEventListener('keydown', function (e) {
+      // Typing past 11 digits: refuse the keystroke and say why.
+      var replacing = input.selectionStart !== input.selectionEnd;
+      if (!replacing && e.key && e.key.length === 1 && /\d/.test(e.key) && input.value.length >= MAX) {
+        e.preventDefault();
+        setError(input, MSG_LENGTH);
+      }
+    });
+    input.addEventListener('paste', function () { setTimeout(function () { onInput(input); }, 0); });
     input.addEventListener('blur', function () { check(input); });
   });
 

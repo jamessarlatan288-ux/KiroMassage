@@ -39,6 +39,15 @@ $old = $_SESSION['booking_old'] ?? [];
 unset($_SESSION['booking_old']);
 $val = fn($k, $fallback = '') => e($old[$k] ?? $fallback);
 
+// A logged-in client has one stored full name — split it so the two name
+// fields start filled in (first word = first name, the rest = last name).
+$meFirst = $meLast = '';
+if (!empty($me['full_name'])) {
+    $parts   = preg_split('/\s+/', trim($me['full_name']));
+    $meFirst = array_shift($parts) ?? '';
+    $meLast  = implode(' ', $parts);
+}
+
 $pageScripts = ['assets/js/booking.js'];
 include __DIR__ . '/includes/header.php';
 ?>
@@ -142,14 +151,21 @@ include __DIR__ . '/includes/header.php';
         <?php else: ?>
           <p class="step-hint">No account needed. Have one? <a href="account.php?next=book.php">Log in</a> to fill this in automatically.</p>
         <?php endif; ?>
-        <div class="field">
-          <label for="full_name">Full name</label>
-          <input type="text" name="full_name" id="full_name" autocomplete="name" required value="<?= $val('full_name', $me['full_name'] ?? '') ?>">
+        <div class="field-row">
+          <div class="field">
+            <label for="first_name">First name</label>
+            <input type="text" name="first_name" id="first_name" autocomplete="given-name" required value="<?= $val('first_name', $meFirst) ?>">
+          </div>
+          <div class="field">
+            <label for="last_name">Last name</label>
+            <input type="text" name="last_name" id="last_name" autocomplete="family-name" required value="<?= $val('last_name', $meLast) ?>">
+          </div>
         </div>
         <div class="field-row">
           <div class="field">
             <label for="phone">Mobile number</label>
-            <input type="tel" name="phone" id="phone" autocomplete="tel" inputmode="numeric" placeholder="09XX XXX XXXX" required value="<?= $val('phone', $me['phone'] ?? '') ?>">
+            <input type="tel" name="phone" id="phone" autocomplete="tel" inputmode="numeric" maxlength="11" placeholder="09XX XXX XXXX" required value="<?= $val('phone', $me['phone'] ?? '') ?>">
+            <p class="hint">Exactly 11 digits, numbers only.</p>
           </div>
           <div class="field">
             <label for="email">Email <span class="optional">optional</span></label>

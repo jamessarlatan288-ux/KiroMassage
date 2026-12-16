@@ -475,13 +475,14 @@
   /* ---------- step 5: review ---------- */
   function renderReview() {
     const v = (id) => $(id).value.trim();
+    const fullName = [v('first_name'), v('last_name')].filter(Boolean).join(' ');
     const rows = [
       ['Treatment', `${esc(state.service.name)} <span class="muted">(${state.service.duration} min)</span>`],
       ['Scheduling', state.method === 'auto' ? 'Automatic — best available time' : 'Manual — my own choice'],
       ['Therapist', esc(state.therapist.name)],
       ['Date', longDate(state.date)],
       ['Time', fmtTime(state.time)],
-      ['Name', esc(v('full_name'))],
+      ['Name', esc(fullName)],
       ['Mobile', esc(v('phone'))],
     ];
     if (v('email')) rows.push(['Email', esc(v('email'))]);
@@ -541,9 +542,10 @@
       return 'Upload the actual GCash transaction receipt to submit this payment, or choose “Pay at the studio”.';
     }
     if (n === 4) {
-      if (!$('full_name').value.trim()) return 'Enter your full name.';
-      const phone = $('phone').value.replace(/\D/g, '');
-      if (phone.length !== 11) return 'Enter a mobile number with exactly 11 digits — numbers only.';
+      if (!$('first_name').value.trim()) return 'Enter your first name.';
+      if (!$('last_name').value.trim()) return 'Enter your last name.';
+      const phone = $('phone').value.trim();
+      if (!/^\d{11}$/.test(phone)) return 'Enter a mobile number with exactly 11 digits — numbers only.';
       const email = $('email').value.trim();
       if (email && !/^\S+@\S+\.\S+$/.test(email)) return 'That email address doesn’t look right.';
     }
